@@ -40,6 +40,19 @@ export type Mensagem = {
     canal?: "app" | null;
     /** 28/11/2026: mensagem de disparo (Campanhas e Lembretes): nome do modelo e origem (auto, camp, teste) */
     disparo?: { nome: string | null; origem: string | null } | null;
+    /** 30/11/2026: mensagem citada vinda do servidor (vale quando ela é de um atendimento anterior ou de um disparo e não está na tela) */
+    citada?: {
+        id: number;
+        autor_tipo: "usuario" | "contato" | "sistema";
+        autor_usuario_id: number | null;
+        autor_contato_id: number | null;
+        autor_nome: string | null;
+        tipo: "texto" | "imagem" | "audio" | "documento" | "modelo" | "sistema";
+        texto: string | null;
+        apagada: boolean;
+        criado_em: string;
+        outro_atendimento: boolean;
+    } | null;
 };
 
 export type Membro = { usuario_id: number; nome: string; papel: "membro" | "admin" | "observador"; ultima_lida_id: number };

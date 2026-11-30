@@ -686,13 +686,25 @@ function iniciais(nome?: string | null) {
     return ((p[0]?.[0] || "?") + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase();
 }
 
-function Citacao({ m, eu }: { m: Mensagem | null | undefined; eu: number }) {
+/** 30/11/2026: a citada que veio do servidor vira uma Mensagem para a Citacao (quando ela não está carregada na tela) */
+function citadaDoServidor(m: Mensagem): Mensagem | null {
+    const q = m.citada;
+    if (!q) return null;
+    return {
+        id: q.id, conversa_id: m.conversa_id, autor_tipo: q.autor_tipo, autor_usuario_id: q.autor_usuario_id, autor_contato_id: q.autor_contato_id,
+        autor_nome: q.autor_nome, tipo: q.tipo, texto: q.texto, responde_a_id: null, cliente_uuid: null, status_envio: null, erro_envio: null,
+        apagada: q.apagada, criado_em: q.criado_em, anexos: [],
+    };
+}
+
+function Citacao({ m, eu, anterior }: { m: Mensagem | null | undefined; eu: number; anterior?: string }) {
     const autor = !m ? "" : m.autor_tipo === "usuario" && m.autor_usuario_id === eu ? "Você" : m.autor_nome || "—";
     const cor = m && autor !== "Você" && m.autor_tipo !== "sistema" ? corDaPessoa(m) : null;
     return (
         <div style={cor ? estiloCor(cor) : undefined} className={`mb-1 rounded-md border-l-4 bg-black/5 px-2.5 py-1.5 text-[14px] dark:bg-white/10 ${cor ? "border-[var(--cor-c)] dark:border-[var(--cor-e)]" : "border-[#3D6A99] dark:border-[#A9BED6]"}`}>
             <div className={`font-extrabold ${cor ? "text-[var(--cor-c)] dark:text-[var(--cor-e)]" : "text-[#3D6A99] dark:text-[#A9BED6]"}`}>{autor || "Mensagem"}</div>
             <div className="line-clamp-2 break-words text-[#4A5468] dark:text-[#C9D1DE]">{m ? previa(m) : "Mensagem anterior"}</div>
+            {anterior && <div className="mt-0.5 text-[12px] font-bold text-[#6B7488] dark:text-[#AEB9CF]">de um atendimento anterior · {new Date(anterior).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}</div>}
         </div>
     );
 }
@@ -867,7 +879,7 @@ function Bolha({ m, conversa, eu, onApagar, primeiraDoBloco, citada, onResponder
                     <span className="italic text-[#6B7488] dark:text-[#C9D1DE]">Mensagem apagada</span>
                 ) : (
                     <>
-                        {m.responde_a_id ? <Citacao m={citada} eu={eu} /> : null}
+                        {m.responde_a_id ? <Citacao m={citada || citadaDoServidor(m)} eu={eu} anterior={m.citada?.outro_atendimento ? m.citada.criado_em : undefined} /> : null}
                         {m.anexos.map((a) => <Anexo key={a.id} a={a} minha={minha} />)}
                         {m.texto && m.tipo !== "audio" && (m.interna && m.texto.trim().startsWith("🤖") ? <NotaAurora texto={m.texto} /> : <span className="whitespace-pre-wrap break-words"><TextoFormatado texto={m.texto} /></span>)}
                         {m.transcricao && (
@@ -1073,6 +1085,8 @@ export default function JanelaConversa(props: {
     mensagens: Mensagem[];
     perfil: Perfil;
     temMais: boolean;
+    /** 30/11/2026: mensagens da empresa ao cliente antes deste atendimento abrir (disparos, acolhimento), mostradas no topo */
+    contexto?: Mensagem[];
     digitando: string;
     seguranca: boolean;
     /** conversa individual: "online" ou "visto por último …" do colega */
@@ -1363,6 +1377,21 @@ export default function JanelaConversa(props: {
     const fixadas = props.fixadas || [];
     const idsFixadas = fixadas.map((x) => x.id);
     const responder = props.onResponder ? (m: Mensagem) => { props.onResponder!(m); setTimeout(() => campo.current?.focus(), 50); } : undefined;
+    // 30/11/2026: "Antes deste atendimento" — o que foi mandado ao cliente antes (disparo, acolhimento), para a primeira resposta dele não ficar solta
+    const contexto = !props.temMais ? (props.contexto || []).filter((x) => !porId.has(x.id)) : [];
+    if (contexto.length) {
+        itens.push(<div key="ctx-titulo" className="my-2 flex items-center gap-2 text-[12.5px] font-extrabold uppercase text-[#6B7488] dark:text-[#AEB9CF]"><span className="h-px flex-1 bg-[#C9D1DE] dark:bg-white/20" />Antes deste atendimento<span className="h-px flex-1 bg-[#C9D1DE] dark:bg-white/20" /></div>);
+        let diaCtx = "";
+        contexto.forEach((m, i) => {
+            const d = new Date(m.criado_em).toLocaleDateString("pt-BR");
+            if (d !== diaCtx) {
+                diaCtx = d;
+                itens.push(<div key={`ctxd${m.id}`} className="my-1 self-center rounded-lg bg-white/70 px-3 py-0.5 text-[12.5px] font-extrabold uppercase text-[#4A5468] dark:bg-[#232B3F]/70 dark:text-[#AEB9CF]">{d === hoje ? "Hoje" : d === ontem ? "Ontem" : d}</div>);
+            }
+            itens.push(<div key={`ctx${m.id}`} className="flex flex-col opacity-75"><Bolha m={m} conversa={c} eu={perfil.id} onApagar={props.onApagar} primeiraDoBloco={i === 0} citada={m.responde_a_id ? porId.get(m.responde_a_id) : null} /></div>);
+        });
+        itens.push(<div key="ctx-fim" className="my-2 flex items-center gap-2 text-[12.5px] font-extrabold uppercase text-[#6B7488] dark:text-[#AEB9CF]"><span className="h-px flex-1 bg-[#C9D1DE] dark:bg-white/20" />Este atendimento<span className="h-px flex-1 bg-[#C9D1DE] dark:bg-white/20" /></div>);
+    }
     mensagens.forEach((m) => {
         const d = new Date(m.criado_em).toLocaleDateString("pt-BR");
         if (d !== dia) {

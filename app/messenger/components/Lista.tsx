@@ -294,10 +294,11 @@ export const TIPO_CONTATO_SELO: Record<string, [string, string]> = {
     publico: ["Público", "#6B7488"],
 };
 
-/** Ações de deslizar (celular) e do menu (computador): fixar no topo e marcar como não lida/lida. */
-export type AcoesLinha = { onFixar: () => void; onMarcar: () => void };
+/** Ações de deslizar (celular) e do menu (computador): fixar no topo, marcar como não lida/lida e retirar da lista (30/11/2026). */
+export type AcoesLinha = { onFixar: () => void; onMarcar: () => void; onRetirar?: () => void };
 
 const LARGURA_ACOES = 172;
+const LARGURA_ACOES_RETIRAR = 258;
 
 export function LinhaConversa({ c, selecionada, onAbrir, eu, acao, online = false, acoes }: { c: Conversa; selecionada: boolean; onAbrir: () => void; eu: number; acao?: React.ReactNode; online?: boolean; acoes?: AcoesLinha }) {
     const m = c.ultima_mensagem;
@@ -308,6 +309,7 @@ export function LinhaConversa({ c, selecionada, onAbrir, eu, acao, online = fals
     const [menu, setMenu] = useState(false);
     const toque = useRef<{ x: number; y: number; dx: number; horizontal: boolean | null } | null>(null);
     const caixa = useRef<HTMLDivElement>(null);
+    const largura = acoes?.onRetirar ? LARGURA_ACOES_RETIRAR : LARGURA_ACOES;
 
     // fecha as ações ao tocar fora da linha
     useEffect(() => {
@@ -340,7 +342,7 @@ export function LinhaConversa({ c, selecionada, onAbrir, eu, acao, online = fals
             {/* Botões de deslizar: só existem enquanto a linha está sendo arrastada ou aberta (antes ficavam sempre
                 atrás da linha e apareciam como um risco azul/cinza nas conversas sem prévia). */}
             {acoes && (dx !== 0 || arrastando) && (
-                <div className="absolute inset-y-0 right-0 flex md:hidden" style={{ width: LARGURA_ACOES }}>
+                <div className="absolute inset-y-0 right-0 flex md:hidden" style={{ width: largura }}>
                     <button type="button" tabIndex={dx === 0 ? -1 : 0} onClick={() => executar(acoes.onMarcar)} className="flex flex-1 flex-col items-center justify-center gap-1 bg-[#3D6A99] text-[13px] font-bold text-white">
                         <Icone nome={naoLidaMarcada || c.nao_lidas ? "checks" : "naolida"} className="h-6 w-6" />
                         {naoLidaMarcada || c.nao_lidas ? "Lida" : "Não lida"}
@@ -349,6 +351,12 @@ export function LinhaConversa({ c, selecionada, onAbrir, eu, acao, online = fals
                         <Icone nome="pin" className="h-6 w-6" />
                         {c.fixada ? "Desafixar" : "Fixar"}
                     </button>
+                    {acoes.onRetirar && (
+                        <button type="button" tabIndex={dx === 0 ? -1 : 0} onClick={() => executar(acoes.onRetirar!)} className="flex flex-1 flex-col items-center justify-center gap-1 bg-[#B42318] text-[13px] font-bold text-white">
+                            <Icone nome="x" className="h-6 w-6" />
+                            Retirar
+                        </button>
+                    )}
                 </div>
             )}
             <div
@@ -368,14 +376,14 @@ export function LinhaConversa({ c, selecionada, onAbrir, eu, acao, online = fals
                     if (ini.horizontal === null && (Math.abs(ddx) > 8 || Math.abs(ddy) > 8)) ini.horizontal = Math.abs(ddx) > Math.abs(ddy);
                     if (ini.horizontal) {
                         setArrastando(true);
-                        setDx(Math.max(-LARGURA_ACOES, Math.min(0, ini.dx + ddx)));
+                        setDx(Math.max(-largura, Math.min(0, ini.dx + ddx)));
                     }
                 }}
                 onTouchEnd={() => {
                     const ini = toque.current;
                     toque.current = null;
                     setArrastando(false);
-                    if (ini?.horizontal) setDx((v) => (v < -LARGURA_ACOES / 2.5 ? -LARGURA_ACOES : 0));
+                    if (ini?.horizontal) setDx((v) => (v < -largura / 2.5 ? -largura : 0));
                 }}
             >
                 <div className={`pointer-events-none absolute inset-0 ${selecionada ? "bg-[#F0F2F5] dark:bg-[#3D6A99]/20" : "group-hover:bg-[#F5F6F8] dark:group-hover:bg-white/10"}`} />
@@ -419,6 +427,11 @@ export function LinhaConversa({ c, selecionada, onAbrir, eu, acao, online = fals
                                 <button type="button" role="menuitem" onClick={() => executar(acoes.onMarcar)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-bold text-[#1F2638] hover:bg-[#F0F2F5] dark:text-white dark:hover:bg-white/10">
                                     <Icone nome={naoLidaMarcada || c.nao_lidas ? "checks" : "naolida"} className="h-5 w-5" />{naoLidaMarcada || c.nao_lidas ? "Marcar como lida" : "Marcar como não lida"}
                                 </button>
+                                {acoes.onRetirar && (
+                                    <button type="button" role="menuitem" onClick={() => executar(acoes.onRetirar!)} title="Some só da sua lista; nada é apagado e ela volta quando chegar mensagem nova" className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-bold text-[#B42318] hover:bg-[#FDECEA] dark:text-[#FF9C92] dark:hover:bg-white/10">
+                                        <Icone nome="x" className="h-5 w-5" />Retirar da lista
+                                    </button>
+                                )}
                             </div>
                         )}
                     </div>

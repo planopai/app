@@ -136,6 +136,7 @@ export default function MessengerPage() {
     const [conversaSel, setConversaSel] = useState<Conversa | null>(null);
     const [mensagens, setMensagens] = useState<Mensagem[]>([]);
     const [temMais, setTemMais] = useState(false);
+    const [contexto, setContexto] = useState<Mensagem[]>([]); // 30/11/2026: "Antes deste atendimento" (disparos, acolhimento)
     const [fixadas, setFixadas] = useState<Mensagem[]>([]);
     const [busca, setBusca] = useState("");
     const [erro, setErro] = useState("");
@@ -217,19 +218,21 @@ export default function MessengerPage() {
         if (!manterMensagens) {
             setMensagens([]);
             setTemMais(false);
+            setContexto([]);
             setFixadas([]);
         }
         const u = new URL(window.location.href);
         u.searchParams.set("conversa", String(id));
         window.history.replaceState(null, "", u.toString());
         try {
-            const d = await msgGet<{ conversa: Conversa; mensagens: Mensagem[]; tem_mais: boolean; fixadas?: Mensagem[] }>("mensagens", { conversa_id: id });
+            const d = await msgGet<{ conversa: Conversa; mensagens: Mensagem[]; tem_mais: boolean; fixadas?: Mensagem[]; contexto?: Mensagem[] }>("mensagens", { conversa_id: id });
             if (selRef.current !== id) return;
             setConversaSel(d.conversa);
             setFixadas(d.fixadas || []);
             // textos ainda saindo (ou esperando o pacote do WhatsApp) continuam na tela ao recarregar a conversa
             setMensagens((ms) => [...d.mensagens, ...ms.filter((x) => x.conversa_id === id && (x._aguardando || x._enviando) && !d.mensagens.some((y) => y.cliente_uuid && y.cliente_uuid === x.cliente_uuid))]);
             setTemMais(d.tem_mais);
+            setContexto(d.contexto || []);
             const ultimo = d.mensagens[d.mensagens.length - 1];
             if (ultimo && d.conversa.participo) {
                 await msgPost("marcar_lida", { conversa_id: id, ate_id: ultimo.id }).catch(() => {});
@@ -645,6 +648,20 @@ export default function MessengerPage() {
             setErro(e.message);
         }
     };
+    /* ---------- retirar da lista (30/11/2026): só some da minha lista; volta quando chegar mensagem nova ---------- */
+    const podeRetirar = (c: Conversa) => c.status_atendimento !== "aguardando" && c.status_atendimento !== "em_atendimento";
+    const retirarConversa = async (c: Conversa) => {
+        try {
+            await msgPost("retirar_da_lista", { conversa_id: c.id });
+            setConversas((cs) => cs.filter((x) => x.id !== c.id));
+            if (selRef.current === c.id) fecharConversa();
+            setAviso("Conversa retirada da lista. Nada foi apagado: ela volta quando chegar mensagem nova.");
+            window.dispatchEvent(new Event("messenger:lida")); // atualiza o contador do menu
+            await carregarListas();
+        } catch (e: any) {
+            setErro(e.message);
+        }
+    };
     const marcarConversa = async (c: Conversa) => {
         try {
             if (c.nao_lidas > 0 && c.ultima_mensagem) {
@@ -723,9 +740,10 @@ export default function MessengerPage() {
     const carregarMais = async () => {
         if (!selId || !mensagens.length) return;
         try {
-            const d = await msgGet<{ mensagens: Mensagem[]; tem_mais: boolean }>("mensagens", { conversa_id: selId, antes_id: mensagens[0].id });
+            const d = await msgGet<{ mensagens: Mensagem[]; tem_mais: boolean; contexto?: Mensagem[] }>("mensagens", { conversa_id: selId, antes_id: mensagens[0].id });
             setMensagens((ms) => [...d.mensagens, ...ms]);
             setTemMais(d.tem_mais);
+            if (!d.tem_mais) setContexto(d.contexto || []);
         } catch (e: any) {
             setErro(e.message);
         }
@@ -884,7 +902,7 @@ export default function MessengerPage() {
                             <div className="px-3 pb-1.5 pt-2 text-[11.5px] font-extrabold uppercase tracking-wider text-[#5B6478] dark:text-[#AEB9CF]">Assumidas{soNaoLidas ? " · não lidas" : ""}</div>
                         )}
                         {perfil && !verAutomatico && !verFinalizadas && listaAtual.map((c) => (
-                            <LinhaConversa key={c.id} c={c} eu={perfil.id} selecionada={selId === c.id} onAbrir={() => abrirConversa(c.id)} online={c.tipo === "individual" && presenca.online(c.outro_usuario_id)} acoes={c.participo ? { onFixar: () => fixarConversa(c), onMarcar: () => marcarConversa(c) } : undefined} />
+                            <LinhaConversa key={c.id} c={c} eu={perfil.id} selecionada={selId === c.id} onAbrir={() => abrirConversa(c.id)} online={c.tipo === "individual" && presenca.online(c.outro_usuario_id)} acoes={c.participo ? { onFixar: () => fixarConversa(c), onMarcar: () => marcarConversa(c), onRetirar: podeRetirar(c) ? () => retirarConversa(c) : undefined } : undefined} />
                         ))}
                         {aba === "clientes" && !verAutomatico && !verFinalizadas && perfil?.gestao && porAba.daEquipe.length > 0 && (
                             <>
@@ -917,7 +935,7 @@ export default function MessengerPage() {
                         <JanelaConversa
                             presenca={conversaSel.tipo === "individual" ? presenca.texto(conversaSel.outro_usuario_id) : ""}
                             online={conversaSel.tipo === "individual" && presenca.online(conversaSel.outro_usuario_id)}
-                            conversa={conversaSel} mensagens={mensagens} perfil={perfil} temMais={temMais} digitando={digitandoAgora} seguranca={seguranca}
+                            conversa={conversaSel} mensagens={mensagens} contexto={contexto} perfil={perfil} temMais={temMais} digitando={digitandoAgora} seguranca={seguranca}
                             respondendo={respondendo} onResponder={setRespondendo}
                             onVoltar={fecharConversa} onCarregarMais={carregarMais}
                             onEnviarTexto={enviarTexto} onEnviarModelo={enviarModelo} onEnviarArquivo={enviarMidia} onApagar={apagar}
