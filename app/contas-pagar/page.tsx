@@ -78,6 +78,7 @@ import { IconCash } from '@tabler/icons-react';
 import { BarraMassa, baixarCsv, ChipsFiltro, JanelaColunas, Paginacao, Planilha, TrocaModo, useColunas, type ColunaPlan } from './components/planilha';
 
 const URL_ACOES = 'https://api.planoassistencialintegrado.com.br/fin_pagar_acoes.php';
+const URL_MP = 'https://api.planoassistencialintegrado.com.br/fin_multipag.php'; // 30/11/2026: Sicredi Multipag
 
 type LinhaRat = { natureza_id: number; natureza: string; local_id: number | null; local: string | null; area_id: number | null; area: string | null; veiculo_id: number | null; veiculo: string | null; valor: number };
 type Titulo = {
@@ -158,7 +159,7 @@ export default function ContasPagarPage() {
     const [filtro, setFiltro] = useState<Filtro>('aberto');
     const [busca, setBusca] = useState('');
     const [area, setArea] = useState<number | ''>('');
-    const [novo, setNovo] = useState<{ editar?: Titulo } | null>(null);
+    const [novo, setNovo] = useState<{ editar?: Titulo; inicial?: NovoInicial } | null>(null);
     const [vale, setVale] = useState(false);
     const [pagar, setPagar] = useState<Titulo | null>(null);
     const [confirmar, setConfirmar] = useState<Titulo | null>(null);
@@ -176,7 +177,17 @@ export default function ContasPagarPage() {
     const [janela, setJanela] = useState<null | 'filtros' | 'colunas' | { acoes: Titulo }>(null);
     const [cancelados, setCancelados] = useState<Titulo[]>([]);
     const [pendentes, setPendentes] = useState<Record<number, Pendente>>({});
+    const [mp, setMp] = useState<MpPainel | null>(null); // 30/11/2026: Sicredi Multipag (null = fin_multipag.php ainda não subiu)
+    const [mpPagar, setMpPagar] = useState<Titulo | null>(null);
 
+    const carregarMp = useCallback(async () => {
+        try {
+            const j = await api(URL_MP, 'painel');
+            setMp(j.dados);
+        } catch {
+            /* fin_multipag.php ainda não subiu: segue sem o Sicredi */
+        }
+    }, []);
     const carregar = useCallback(async () => {
         setCarregando(true);
         try {
@@ -209,13 +220,14 @@ export default function ContasPagarPage() {
             } catch {
                 /* fin_pagar_acoes.php ainda não subiu: segue sem cancelados e pedidos */
             }
+            void carregarMp();
         } catch (e: any) {
             const m = mensagemErro(e, 'Não foi possível carregar o contas a pagar.');
             if (m) setErro(m);
         } finally {
             setCarregando(false);
         }
-    }, []);
+    }, [carregarMp]);
     useEffect(() => {
         void carregar();
     }, [carregar]);
@@ -397,6 +409,31 @@ export default function ContasPagarPage() {
         </button>
     );
 
+    // 30/11/2026: Sicredi Multipag — último pagamento de cada título e o botão/selo da linha
+    const mpDoTitulo = useMemo(() => {
+        const r: Record<number, MpPag> = {};
+        for (const x of mp?.pagamentos ?? []) if (!r[x.titulo_id]) r[x.titulo_id] = x;
+        return r;
+    }, [mp]);
+    const botaoSicredi = (t: Titulo) => {
+        if (!mp || mp.sem_tabelas) return null;
+        const x = mpDoTitulo[t.id];
+        if (x && (!x.final || (x.status === 'SUCESSO' && !x.baixa_id))) {
+            const s = mpSituacao(x);
+            return (
+                <span className={`${SELO} ${s.cls} min-h-10`} title={x.mensagem ?? undefined}>
+                    Sicredi: {s.txt.toLowerCase()}
+                </span>
+            );
+        }
+        if (t.situacao !== 'ABERTO' || pendentes[t.id] || mp.ambiente !== 'PRODUCAO') return null;
+        return (
+            <button type="button" className={BTN_PEQ} onClick={() => setMpPagar(t)}>
+                Sicredi
+            </button>
+        );
+    };
+
     return (
         <div className="min-h-[100dvh] bg-[#F6F8FB] pb-[calc(6rem+env(safe-area-inset-bottom))] text-[#313C55] [contain:inline-size] dark:bg-[#161C2A] dark:text-white lg:pb-12">
             <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-5 sm:px-6 lg:px-10 lg:py-8">
@@ -448,6 +485,18 @@ export default function ContasPagarPage() {
                             </div>
                         ))}
                     </div>
+                ) : null}
+
+                {mp ? (
+                    <SicrediPainel
+                        mp={mp}
+                        onRecarregar={() => void carregar()}
+                        avisar={avisar}
+                        onVerTitulo={(id) => setDetalhe(id)}
+                        onLancarDda={(x) =>
+                            setNovo({ inicial: { linha: x.linha || x.codigo, valor: x.valor, venc: x.vencimento, desc: x.beneficiario ? `Boleto ${x.beneficiario}` : 'Boleto do DDA' } })
+                        }
+                    />
                 ) : null}
 
                 <div className={GRADE_CARTOES}>
@@ -564,6 +613,7 @@ export default function ContasPagarPage() {
                                             Pagar
                                         </button>
                                     ) : null}
+                                    {botaoSicredi(t)}
                                     {t.origem !== 'CARTAO' && t.situacao !== 'CANCELADO' ? (
                                         <button type="button" className={BTN_PEQ} onClick={() => setJanela({ acoes: t })}>
                                             Mais
@@ -687,6 +737,7 @@ export default function ContasPagarPage() {
                                                         Pagar
                                                     </button>
                                                 ) : null}
+                                                {botaoSicredi(t)}
                                                 {t.origem !== 'CARTAO' && t.situacao !== 'CANCELADO' ? (
                                                     <button type="button" className={BTN_PEQ} onClick={() => setJanela({ acoes: t })}>
                                                         Mais
@@ -716,6 +767,7 @@ export default function ContasPagarPage() {
                 <NovoTitulo
                     cad={cad}
                     editar={novo.editar}
+                    inicial={novo.inicial}
                     onFechar={() => setNovo(null)}
                     onSalvo={(m) => {
                         setNovo(null);
@@ -733,6 +785,18 @@ export default function ContasPagarPage() {
                     onFechar={() => setPagar(null)}
                     onPago={(m) => {
                         setPagar(null);
+                        avisar(m);
+                        void carregar();
+                    }}
+                />
+            ) : null}
+            {mpPagar ? (
+                <PagarSicredi
+                    t={mpPagar}
+                    hoje={hoje}
+                    onFechar={() => setMpPagar(null)}
+                    onFeito={(m) => {
+                        setMpPagar(null);
                         avisar(m);
                         void carregar();
                     }}
@@ -805,21 +869,24 @@ export default function ContasPagarPage() {
 
 /* ============================== novo título ============================== */
 
-function NovoTitulo({ cad, editar, onFechar, onSalvo }: { cad: Cadastros; editar?: Titulo; onFechar: () => void; onSalvo: (msg: string) => void }) {
+/** 30/11/2026: lançamento a partir de um boleto do DDA (Sicredi) já vem com linha, valor e vencimento. */
+type NovoInicial = { linha: string; valor: number | null; venc: string | null; desc: string };
+
+function NovoTitulo({ cad, editar, inicial, onFechar, onSalvo }: { cad: Cadastros; editar?: Titulo; inicial?: NovoInicial; onFechar: () => void; onSalvo: (msg: string) => void }) {
     const hoje = hojeISO();
     const forn = cad.pessoas.filter((p) => p.fornecedor && p.ativo);
     const [inst, setInst] = useState<number | ''>(editar?.instalacao_id ?? '');
     const [pessoa, setPessoa] = useState<number | '' | 'novo'>(editar?.pessoa_id ?? '');
     const [pessoaNome, setPessoaNome] = useState('');
-    const [desc, setDesc] = useState(editar?.descricao ?? '');
+    const [desc, setDesc] = useState(editar?.descricao ?? inicial?.desc ?? '');
     const [doc, setDoc] = useState(editar?.documento ?? '');
-    const [valor, setValor] = useState(editar ? numCampo(editar.valor) : '');
+    const [valor, setValor] = useState(editar ? numCampo(editar.valor) : inicial?.valor ? numCampo(inicial.valor) : '');
     const [emissao, setEmissao] = useState(editar?.emissao ?? hoje);
     const [comp, setComp] = useState(editar?.competencia ?? hoje.slice(0, 7));
-    const [venc, setVenc] = useState(editar?.vencimento ?? diaMais(hoje, 10));
+    const [venc, setVenc] = useState(editar?.vencimento ?? inicial?.venc ?? diaMais(hoje, 10));
     const [parcelas, setParcelas] = useState(1);
     const [forma, setForma] = useState<number | ''>(editar?.forma_id ?? cad.formas.find((f) => f.codigo === 'BOLETO')?.id ?? '');
-    const [linha, setLinha] = useState(editar?.linha_digitavel ?? '');
+    const [linha, setLinha] = useState(editar?.linha_digitavel ?? inicial?.linha ?? '');
     const [previsto, setPrevisto] = useState(editar?.situacao === 'PREVISTO');
     const [repete, setRepete] = useState(false);
     const [arquivo, setArquivo] = useState<File | null>(null);
@@ -1705,6 +1772,435 @@ function AcoesPagar({ cad, t, pendente, onFechar, onMudou }: { cad: Cadastros; t
                 ) : (
                     <div className="py-4 text-center text-[#5B6478]">Carregando…</div>
                 )
+            ) : null}
+            {erro ? <div className={ERRO}>{erro}</div> : null}
+        </Janela>
+    );
+}
+
+/* ============================== Sicredi Multipag (30/11/2026) ============================== */
+// Pagamento pela API do Sicredi: o app envia, o Master aprova no Internet Banking e, efetivado, o título é baixado sozinho
+// com o comprovante. Back-end: fin_multipag.php (funções em fin_multipag_base.php, cron fin_multipag_rotina.php).
+
+type MpPag = {
+    id: number;
+    titulo_id: number;
+    tipo: 'BOLETO' | 'TRIBUTO' | 'PIX_CHAVE' | 'PIX_BANCO';
+    valor: number;
+    data_pagamento: string;
+    status: string;
+    aprovacao: string | null;
+    mensagem: string | null;
+    beneficiario_nome: string | null;
+    destino: string | null;
+    baixa_id: number | null;
+    comprovante: number | null;
+    id_transacao: string;
+    criado_em: string;
+    pessoa: string | null;
+    descricao: string | null;
+    final: boolean;
+};
+type MpDda = { id: number; codigo: string; linha: string | null; beneficiario: string | null; beneficiario_doc: string | null; vencimento: string | null; valor: number | null; em: string };
+type MpPainel = {
+    ambiente: 'SANDBOX' | 'PRODUCAO';
+    faltando: string[];
+    pronto?: boolean;
+    gestao?: boolean;
+    limite_dia?: number;
+    sem_tabelas?: boolean;
+    pagamentos?: MpPag[];
+    dda?: MpDda[];
+};
+type MpPasso = { passo: string; ok: boolean; http: number | null; resposta: string };
+
+const MP_TIPO: Record<MpPag['tipo'], string> = { BOLETO: 'Boleto', TRIBUTO: 'Conta ou tributo', PIX_CHAVE: 'Pix (chave)', PIX_BANCO: 'Pix (dados do banco)' };
+
+function mpSituacao(p: MpPag): { txt: string; cls: string } {
+    if (p.aprovacao === 'NAO_APROVADO') return { txt: 'Recusado no banco', cls: S_RUIM };
+    if (p.aprovacao === 'EXPIRADO') return { txt: 'Expirou sem aprovação', cls: S_RUIM };
+    if (p.status === 'SUCESSO') return p.baixa_id ? { txt: 'Pago', cls: S_OK } : { txt: 'Pago, falta a baixa', cls: S_AVISO };
+    if (p.status === 'ERRO') return { txt: 'Não saiu', cls: S_RUIM };
+    if (p.status === 'CANCELADO') return { txt: 'Cancelado', cls: S_MUDO };
+    if (p.status === 'ENVIANDO') return { txt: 'Conferindo envio', cls: S_AVISO };
+    if (p.aprovacao === 'APROVADO') return { txt: p.status === 'AGENDADO' ? `Aprovado · ${diaMes(p.data_pagamento)}` : 'Aprovado', cls: S_AB };
+    if (p.status === 'AGENDADO') return { txt: `Agendado · ${diaMes(p.data_pagamento)}`, cls: S_AB };
+    return { txt: 'Aguardando aprovação', cls: S_AVISO };
+}
+
+function SicrediPainel({
+    mp,
+    onRecarregar,
+    avisar,
+    onVerTitulo,
+    onLancarDda,
+}: {
+    mp: MpPainel;
+    onRecarregar: () => void;
+    avisar: (m: string) => void;
+    onVerTitulo: (id: number) => void;
+    onLancarDda: (d: MpDda) => void;
+}) {
+    const [ocupado, setOcupado] = useState<string | null>(null);
+    const [erro, setErro] = useState<string | null>(null);
+    const [passos, setPassos] = useState<MpPasso[] | null>(null);
+    const sandbox = mp.ambiente === 'SANDBOX';
+    const lista = (mp.pagamentos ?? []).filter((p) => !p.final || (p.status === 'SUCESSO' && !p.baixa_id) || p.status === 'ERRO' || p.aprovacao === 'NAO_APROVADO' || p.aprovacao === 'EXPIRADO').slice(0, 30);
+    const dda = mp.dda ?? [];
+
+    const fazer = async (acao: string, corpo: Record<string, unknown> = {}) => {
+        setOcupado(acao + String(corpo.id ?? ''));
+        setErro(null);
+        try {
+            const j = await api(URL_MP, acao, corpo);
+            if (acao === 'teste') setPassos(j.dados.passos);
+            avisar(j.msg);
+            onRecarregar();
+        } catch (e: any) {
+            const m = mensagemErro(e, 'Não foi possível falar com o Sicredi agora.');
+            if (m) setErro(m);
+        } finally {
+            setOcupado(null);
+        }
+    };
+
+    return (
+        <div className={`${CARTAO} overflow-hidden`}>
+            <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+                <div className="text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478] dark:text-[#AEB9CF]">Sicredi · pagamentos pelo app</div>
+                <span className={`${SELO} ${sandbox ? S_AVISO : S_OK}`}>{sandbox ? 'Ambiente de teste' : 'Produção'}</span>
+                <div className="ml-auto flex flex-wrap gap-2">
+                    {sandbox && !mp.sem_tabelas ? (
+                        <button type="button" className={BTN_PEQ} disabled={!!ocupado || !!mp.faltando.length} onClick={() => void fazer('teste')}>
+                            {ocupado === 'teste' ? 'Testando…' : 'Testar conexão'}
+                        </button>
+                    ) : null}
+                    {!sandbox && !mp.sem_tabelas ? (
+                        <button type="button" className={BTN_PEQ} disabled={!!ocupado || !!mp.faltando.length} onClick={() => void fazer('dda_buscar')}>
+                            {ocupado === 'dda_buscar' ? 'Buscando…' : 'Buscar DDA'}
+                        </button>
+                    ) : null}
+                    {!sandbox && mp.gestao && !mp.sem_tabelas ? (
+                        <button type="button" className={BTN_PEQ} disabled={!!ocupado || !!mp.faltando.length} onClick={() => void fazer('webhook')}>
+                            Cadastrar aviso
+                        </button>
+                    ) : null}
+                    <button type="button" className={BTN_PEQ} onClick={onRecarregar} aria-label="Atualizar Sicredi">
+                        <IconRefresh size={16} />
+                    </button>
+                </div>
+            </div>
+            <div className="flex flex-col gap-2.5 px-4 py-3">
+                {mp.sem_tabelas ? <div className={`${NOTA} ${S_AVISO}`}>Faltam as tabelas do Sicredi no banco (SQL de 30/11/2026).</div> : null}
+                {mp.faltando.length ? (
+                    <div className={`${NOTA} ${S_AVISO}`}>Falta configurar no servidor (pai-chaves.php): {mp.faltando.join(', ')}.</div>
+                ) : sandbox ? (
+                    <div className={SUB}>Credenciais de teste: o botão Testar conexão usa os dados fixos do Sicredi. Nenhum título é pago nem baixado no teste.</div>
+                ) : (
+                    <div className={SUB}>
+                        O botão Sicredi de cada título manda o pagamento ao banco. O dinheiro só sai depois da aprovação do usuário Master no Internet Banking; efetivado, o título é baixado sozinho com o comprovante.
+                    </div>
+                )}
+                {erro ? <div className={ERRO}>{erro}</div> : null}
+
+                {passos ? (
+                    <div className="rounded-xl bg-[#F6F8FB] px-3.5 py-2.5 dark:bg-[#1C2334]">
+                        {passos.map((p, i) => (
+                            <div key={i} className="flex flex-wrap items-start gap-2 border-t border-[#E3E8F0] py-1.5 first:border-t-0 dark:border-white/[0.08]">
+                                <span className={`${SELO} ${p.ok ? S_OK : S_RUIM}`}>{p.ok ? 'OK' : `Falhou${p.http ? ` ${p.http}` : ''}`}</span>
+                                <b className="text-[14px]">{p.passo}</b>
+                                <span className={`${SUB} basis-full break-all`}>{p.resposta}</span>
+                            </div>
+                        ))}
+                    </div>
+                ) : null}
+
+                {lista.map((p) => {
+                    const s = mpSituacao(p);
+                    return (
+                        <div key={p.id} className="flex flex-wrap items-center gap-2 border-t border-[#E3E8F0] pt-2.5 dark:border-white/[0.08]">
+                            <span className={`${SELO} ${s.cls}`}>{s.txt}</span>
+                            <span className="min-w-0 flex-1 text-[14px]">
+                                <b>{p.pessoa || p.beneficiario_nome || '—'}</b> · {p.descricao} · {MP_TIPO[p.tipo]} · <b className="tabular-nums">{brl(p.valor)}</b> em {dataBR(p.data_pagamento)}
+                                {p.beneficiario_nome && p.tipo.startsWith('PIX') ? <span className={SUB}> · favorecido: {p.beneficiario_nome}</span> : null}
+                                {p.mensagem ? <span className={`${SUB} block`}>{p.mensagem}</span> : null}
+                            </span>
+                            <div className="ml-auto flex gap-2">
+                                {!p.final || (p.status === 'SUCESSO' && !p.baixa_id) ? (
+                                    <button type="button" className={BTN_PEQ} disabled={!!ocupado} onClick={() => void fazer('atualizar', { id: p.id })}>
+                                        {ocupado === 'atualizar' + p.id ? '…' : 'Consultar'}
+                                    </button>
+                                ) : null}
+                                {p.status === 'AGENDADO' ? (
+                                    <button type="button" className={BTN_PEQ} disabled={!!ocupado} onClick={() => void fazer('cancelar', { id: p.id })}>
+                                        Cancelar
+                                    </button>
+                                ) : null}
+                                <button type="button" className={BTN_PEQ} onClick={() => onVerTitulo(p.titulo_id)}>
+                                    Ver
+                                </button>
+                            </div>
+                        </div>
+                    );
+                })}
+
+                {dda.length ? (
+                    <>
+                        <div className="pt-1 text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478] dark:text-[#AEB9CF]">
+                            DDA · boletos contra o CNPJ ainda sem título ({dda.length})
+                        </div>
+                        {dda.map((x) => (
+                            <div key={x.id} className="flex flex-wrap items-center gap-2 border-t border-[#E3E8F0] pt-2.5 dark:border-white/[0.08]">
+                                <span className="min-w-0 flex-1 text-[14px]">
+                                    <b>{x.beneficiario || 'Beneficiário não informado'}</b>
+                                    {x.beneficiario_doc ? <span className={SUB}> · {x.beneficiario_doc}</span> : null}
+                                    <span className="block">
+                                        {x.valor !== null ? <b className="tabular-nums">{brl(x.valor)}</b> : 'valor no boleto'}
+                                        {x.vencimento ? ` · vence ${dataBR(x.vencimento)}` : ''}
+                                    </span>
+                                </span>
+                                <div className="ml-auto flex gap-2">
+                                    <button type="button" className={BTN_PEQ_PRI} onClick={() => onLancarDda(x)}>
+                                        Lançar
+                                    </button>
+                                    <button type="button" className={BTN_PEQ} disabled={!!ocupado} onClick={() => void fazer('dda_ignorar', { id: x.id })}>
+                                        Ignorar
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
+type MpPreparo = {
+    tipo: MpPag['tipo'];
+    codigo: string | null;
+    valor_codigo: number | null;
+    codigo_erro: string | null;
+    titulo: { id: number; pessoa: string | null; descricao: string; valor: number; vencimento: string; situacao: string };
+    favorecido: { nome: string | null; documento: string | null; pix_tipo: string | null; pix_chave: string | null; banco: string | null; agencia: string | null; conta: string | null };
+    ambiente: 'SANDBOX' | 'PRODUCAO';
+    faltando: string[];
+    limite_dia: number;
+    usado_hoje: { PIX: number; BOLETO: number; TRIBUTO: number };
+    ativo: MpPag | null;
+};
+
+function PagarSicredi({ t, hoje, onFechar, onFeito }: { t: Titulo; hoje: string; onFechar: () => void; onFeito: (m: string) => void }) {
+    const [p, setP] = useState<MpPreparo | null>(null);
+    const [tipo, setTipo] = useState<MpPag['tipo']>('BOLETO');
+    const [codigo, setCodigo] = useState('');
+    const [chave, setChave] = useState('');
+    const [doc, setDoc] = useState('');
+    const [nome, setNome] = useState('');
+    const [ispb, setIspb] = useState('');
+    const [agencia, setAgencia] = useState('');
+    const [conta, setConta] = useState('');
+    const [tipoConta, setTipoConta] = useState('CORRENTE');
+    const [msg, setMsg] = useState('');
+    const [data, setData] = useState(t.vencimento > hoje ? t.vencimento : hoje);
+    const [valor, setValor] = useState(numCampo(t.valor));
+    const [validarBenef, setValidarBenef] = useState(false);
+    const [valorDif, setValorDif] = useState(false);
+    const [pedeDif, setPedeDif] = useState(false);
+    const [erro, setErro] = useState<string | null>(null);
+    const [enviando, setEnviando] = useState(false);
+
+    useEffect(() => {
+        (async () => {
+            try {
+                const j = await api(URL_MP, 'preparar', undefined, `&titulo_id=${t.id}`);
+                const d: MpPreparo = j.dados;
+                setP(d);
+                setTipo(d.tipo);
+                setCodigo(d.codigo ?? '');
+                setChave(d.favorecido.pix_chave ?? '');
+                setDoc(d.favorecido.documento ?? '');
+                setNome(d.favorecido.nome ?? '');
+                setAgencia(d.favorecido.agencia ?? '');
+                setConta(d.favorecido.conta ?? '');
+                if (d.codigo_erro) setErro(d.codigo_erro);
+            } catch (e: any) {
+                const m = mensagemErro(e, 'Não foi possível preparar o pagamento.');
+                if (m) setErro(m);
+            }
+        })();
+    }, [t.id]);
+
+    const grupo = tipo.startsWith('PIX') ? 'PIX' : (tipo as 'BOLETO' | 'TRIBUTO');
+    const usado = data === hoje && p ? p.usado_hoje[grupo] : null;
+    const sandbox = p?.ambiente === 'SANDBOX';
+    const bloqueado = !p || sandbox || !!p.faltando.length || !!p.ativo;
+
+    const enviar = async () => {
+        const v = paraNumero(valor);
+        if (!v || v <= 0) return setErro('Informe o valor.');
+        setEnviando(true);
+        setErro(null);
+        try {
+            const j = await api(URL_MP, 'pagar', {
+                titulo_id: t.id,
+                tipo,
+                data,
+                valor: v,
+                codigo,
+                chave,
+                chave_tipo: p?.favorecido.pix_tipo ?? null,
+                documento_benef: doc,
+                nome_benef: nome,
+                ispb,
+                agencia,
+                conta,
+                tipo_conta: tipoConta,
+                mensagem: msg,
+                validar_benef: validarBenef,
+                valor_diferente: valorDif,
+            });
+            onFeito(j.msg);
+        } catch (e: any) {
+            const m = mensagemErro(e, 'Não foi possível enviar ao Sicredi.');
+            if (m) {
+                setErro(m);
+                if (m.includes('diferente do que está no código')) setPedeDif(true);
+            }
+        } finally {
+            setEnviando(false);
+        }
+    };
+
+    return (
+        <Janela
+            titulo="Pagar pelo Sicredi"
+            sub={`${t.pessoa || '—'} · ${t.descricao} · ${brl(t.valor)}`}
+            onFechar={onFechar}
+            rodape={
+                <>
+                    <button type="button" className={BTN_SEC} onClick={onFechar}>
+                        Fechar
+                    </button>
+                    <button type="button" className={BTN_PRI} disabled={bloqueado || enviando || (pedeDif && !valorDif)} onClick={() => void enviar()}>
+                        {enviando ? 'Enviando…' : 'Enviar ao Sicredi'}
+                    </button>
+                </>
+            }
+        >
+            {!p && !erro ? <div className={SUB}>Carregando…</div> : null}
+            {p?.ativo ? (
+                <div className={`${NOTA} ${S_AVISO}`}>
+                    Já existe um pagamento pelo Sicredi para este título: {mpSituacao(p.ativo).txt.toLowerCase()} ({MP_TIPO[p.ativo.tipo]}, {brl(p.ativo.valor)} em {dataBR(p.ativo.data_pagamento)}).
+                </div>
+            ) : null}
+            {sandbox ? <div className={`${NOTA} ${S_AVISO}`}>Ambiente de teste do Sicredi: o envio de verdade fica liberado quando chegarem as credenciais de produção.</div> : null}
+            {p?.faltando.length ? <div className={`${NOTA} ${S_AVISO}`}>Falta configurar no servidor: {p.faltando.join(', ')}.</div> : null}
+
+            {p ? (
+                <>
+                    <div>
+                        <span className={ROTULO}>Como pagar</span>
+                        <div className="flex flex-wrap gap-2">
+                            {(Object.keys(MP_TIPO) as MpPag['tipo'][]).map((k) => (
+                                <button key={k} type="button" className={PILULA(tipo === k)} onClick={() => setTipo(k)}>
+                                    {MP_TIPO[k]}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {tipo === 'BOLETO' || tipo === 'TRIBUTO' ? (
+                        <label className="block">
+                            <span className={ROTULO}>{tipo === 'BOLETO' ? 'Linha digitável ou código de barras' : 'Código da conta ou tributo (48 números)'}</span>
+                            <input className={CAMPO} inputMode="numeric" value={codigo} onChange={(e) => setCodigo(e.target.value)} />
+                            {p.valor_codigo ? <span className={SUB}>Valor no código: {brl(p.valor_codigo)}</span> : null}
+                        </label>
+                    ) : null}
+                    {tipo === 'BOLETO' && doc ? (
+                        <label className="flex items-center gap-2 text-[14px]">
+                            <input type="checkbox" checked={validarBenef} onChange={(e) => setValidarBenef(e.target.checked)} />
+                            Conferir se o boleto é mesmo de {nome || 'este fornecedor'} ({doc})
+                        </label>
+                    ) : null}
+
+                    {tipo === 'PIX_CHAVE' ? (
+                        <label className="block">
+                            <span className={ROTULO}>Chave Pix {p.favorecido.pix_tipo ? `(${p.favorecido.pix_tipo})` : ''}</span>
+                            <input className={CAMPO} value={chave} onChange={(e) => setChave(e.target.value)} placeholder="CPF/CNPJ, e-mail, celular com DDD ou chave aleatória" />
+                        </label>
+                    ) : null}
+                    {tipo === 'PIX_BANCO' ? (
+                        <div className="grid grid-cols-2 gap-3">
+                            <label className="block">
+                                <span className={ROTULO}>ISPB do banco</span>
+                                <input className={CAMPO} inputMode="numeric" value={ispb} onChange={(e) => setIspb(e.target.value)} placeholder="8 números" />
+                                {p.favorecido.banco ? <span className={SUB}>Cadastro: {p.favorecido.banco}</span> : null}
+                            </label>
+                            <label className="block">
+                                <span className={ROTULO}>Tipo de conta</span>
+                                <select className={CAMPO} value={tipoConta} onChange={(e) => setTipoConta(e.target.value)}>
+                                    <option value="CORRENTE">Corrente</option>
+                                    <option value="POUPANCA">Poupança</option>
+                                    <option value="PAGAMENTO">Pagamento</option>
+                                    <option value="SALARIO">Salário</option>
+                                </select>
+                            </label>
+                            <label className="block">
+                                <span className={ROTULO}>Agência (sem dígito)</span>
+                                <input className={CAMPO} inputMode="numeric" value={agencia} onChange={(e) => setAgencia(e.target.value)} />
+                            </label>
+                            <label className="block">
+                                <span className={ROTULO}>Conta (com dígito)</span>
+                                <input className={CAMPO} inputMode="numeric" value={conta} onChange={(e) => setConta(e.target.value)} />
+                            </label>
+                        </div>
+                    ) : null}
+                    {tipo.startsWith('PIX') ? (
+                        <>
+                            <div className="grid grid-cols-2 gap-3">
+                                <label className="block">
+                                    <span className={ROTULO}>CPF ou CNPJ de quem recebe</span>
+                                    <input className={CAMPO} inputMode="numeric" value={doc} onChange={(e) => setDoc(e.target.value)} />
+                                </label>
+                                <label className="block">
+                                    <span className={ROTULO}>Nome de quem recebe</span>
+                                    <input className={CAMPO} value={nome} onChange={(e) => setNome(e.target.value)} />
+                                </label>
+                            </div>
+                            <label className="block">
+                                <span className={ROTULO}>Mensagem do Pix (opcional)</span>
+                                <input className={CAMPO} maxLength={140} value={msg} onChange={(e) => setMsg(e.target.value)} />
+                            </label>
+                        </>
+                    ) : null}
+
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="block">
+                            <span className={ROTULO}>Data do pagamento</span>
+                            <input type="date" className={CAMPO} min={hoje} value={data} onChange={(e) => setData(e.target.value)} />
+                        </label>
+                        <label className="block">
+                            <span className={ROTULO}>Valor</span>
+                            <input className={CAMPO} inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} />
+                        </label>
+                    </div>
+                    {usado !== null ? (
+                        <div className={SUB}>
+                            Hoje já foram {brl(usado)} de {brl(p.limite_dia)} nesta modalidade (limite do Sicredi por dia).
+                        </div>
+                    ) : null}
+                    {pedeDif ? (
+                        <label className="flex items-center gap-2 text-[14px] font-bold">
+                            <input type="checkbox" checked={valorDif} onChange={(e) => setValorDif(e.target.checked)} />
+                            Confirmo o valor diferente do código (juros, multa ou desconto)
+                        </label>
+                    ) : null}
+                    <div className={NOTA}>
+                        {data > hoje ? 'Fica agendado para a data escolhida. ' : ''}O dinheiro só sai depois que o usuário Master aprovar no Internet Banking do Sicredi. Efetivado, o título é baixado sozinho na conta
+                        Sicredi, com o comprovante anexado.
+                    </div>
+                </>
             ) : null}
             {erro ? <div className={ERRO}>{erro}</div> : null}
         </Janela>
