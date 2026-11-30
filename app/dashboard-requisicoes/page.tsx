@@ -473,6 +473,50 @@ function CountBadge({ n }: { n: number }) {
     return <span className="inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[#F2CB3F] px-1.5 text-xs font-extrabold text-[#313C55]">{n}</span>;
 }
 
+/**
+ * 30/11/2026: escolha do estoque de origem com botões, no lugar do <select>. No celular (Android e iPhone) a lista nativa
+ * aberta dentro da janela fechava sozinha antes de escolher — o mesmo problema da escolha do veículo (TelemetriaModal).
+ */
+function OpcoesDeposito({ opcoes, valor, saldo, disabled, onEscolher }: {
+    opcoes: { id: number; nome: string }[];
+    valor: number;
+    saldo: (id: number) => number;
+    disabled?: boolean;
+    onEscolher: (id: number) => void;
+}) {
+    return (
+        <div role="radiogroup" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {opcoes.map((d) => {
+                const ativo = Number(d.id) === valor;
+                return (
+                    <button
+                        key={d.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={ativo}
+                        disabled={disabled}
+                        onClick={() => onEscolher(Number(d.id))}
+                        className={[
+                            "flex min-h-[52px] items-center gap-3 rounded-xl border px-3.5 py-2 text-left disabled:opacity-60",
+                            ativo
+                                ? "border-[#313C55] bg-[#313C55] text-white dark:border-[#F2CB3F] dark:bg-[#F2CB3F] dark:text-[#313C55]"
+                                : "border-[#E3E8F0] bg-white text-[#313C55] active:bg-[#EEF2F7] dark:border-white/[0.12] dark:bg-[#232B3F] dark:text-white dark:active:bg-white/10",
+                        ].join(" ")}
+                    >
+                        <span className={["grid size-5 shrink-0 place-items-center rounded-full border-2", ativo ? "border-current" : "border-[#AEB9CF]"].join(" ")} aria-hidden="true">
+                            {ativo ? <span className="size-2.5 rounded-full bg-current" /> : null}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                            <span className="block text-[15px] font-extrabold leading-tight">{d.nome}</span>
+                            <span className={["block text-[13px]", ativo ? "opacity-90" : CINZA].join(" ")}>disponível: {numberBR(saldo(Number(d.id)), 3)}</span>
+                        </span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
 /** Janelas abertas direto no <body> (no iPhone a barra de baixo ficava por cima). */
 function NoCorpo({ children }: { children: React.ReactNode }) {
     const [montado, setMontado] = useState(false);
@@ -1507,16 +1551,17 @@ export default function RequisicoesPage() {
                                     </span>
                                 </div>
                                 <div className="mt-2">
-                                    <Field label="Estoque de origem deste item">
-                                        <Select value={dep || ""} disabled={busy || !opcoes.length} onChange={(e) => setSeparationOrigens((prev) => ({ ...prev, [item.id]: Number(e.target.value || 0) }))}>
-                                            <option value="">Selecione...</option>
-                                            {opcoes.map((d) => (
-                                                <option key={d.id} value={d.id}>
-                                                    {d.nome} — disponível: {numberBR(saldoMap.get(`${item.produto_id}:${d.id}`) || 0, 3)}
-                                                </option>
-                                            ))}
-                                        </Select>
-                                    </Field>
+                                    {/* div em vez de Field (<label>): clicar no título não pode escolher o primeiro botão */}
+                                    <div className="block min-w-0">
+                                        <span className={LABEL_CLS}>Estoque de origem deste item</span>
+                                        <OpcoesDeposito
+                                            opcoes={opcoes}
+                                            valor={dep}
+                                            saldo={(id) => saldoMap.get(`${item.produto_id}:${id}`) || 0}
+                                            disabled={busy}
+                                            onEscolher={(id) => setSeparationOrigens((prev) => ({ ...prev, [item.id]: id }))}
+                                        />
+                                    </div>
                                 </div>
                                 {!opcoes.length ? <p className="mt-1 text-sm font-bold text-[#B42318] dark:text-[#FF9C92]">Nenhum estoque tem saldo suficiente para este item.</p> : null}
                             </div>
@@ -1566,16 +1611,17 @@ export default function RequisicoesPage() {
                                     </span>
                                 </div>
                                 <div className="mt-2">
-                                    <Field label="Depósito de origem">
-                                        <Select value={dep || ""} disabled={busy || travado} onChange={(e) => setSendOrigens((prev) => ({ ...prev, [item.id]: Number(e.target.value || 0) }))}>
-                                            <option value="">Selecione...</option>
-                                            {opcoes.map((d) => (
-                                                <option key={d.id} value={d.id}>
-                                                    {d.nome} — disponível: {numberBR(saldoMap.get(`${item.produto_id}:${d.id}`) || 0, 3)}
-                                                </option>
-                                            ))}
-                                        </Select>
-                                    </Field>
+                                    {/* div em vez de Field (<label>): clicar no título não pode escolher o primeiro botão */}
+                                    <div className="block min-w-0">
+                                        <span className={LABEL_CLS}>Depósito de origem</span>
+                                        <OpcoesDeposito
+                                            opcoes={travado ? opcoes.filter((d) => Number(d.id) === dep) : opcoes}
+                                            valor={dep}
+                                            saldo={(id) => saldoMap.get(`${item.produto_id}:${id}`) || 0}
+                                            disabled={busy || travado}
+                                            onEscolher={(id) => setSendOrigens((prev) => ({ ...prev, [item.id]: id }))}
+                                        />
+                                    </div>
                                 </div>
                             </div>
                         );
