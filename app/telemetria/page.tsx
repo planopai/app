@@ -1629,135 +1629,7 @@ export default function TelemetriaOperacionalPage() {
                 />
             )}
 
-            {tab === "atendimentos" && (
-                <section className="rounded-2xl border bg-white p-4 shadow-sm dark:bg-[#232B3F]">
-                    <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-                        <div>
-                            <h2 className="text-lg font-semibold">Atendimentos funerários</h2>
-                            <p className="text-sm text-slate-500 dark:text-[#AEB9CF]">
-                                {kpis.atendimentos} atendimento(s), {kpis.atendComPlaca} com placa vinculada.
-                            </p>
-                        </div>
-
-                        <div className="grid w-full gap-2 md:grid-cols-[1fr_auto_auto] xl:w-auto xl:grid-cols-[260px_auto_auto_auto_auto]">
-                            <input
-                                value={busca}
-                                onChange={(e) => setBusca(e.target.value)}
-                                placeholder="Buscar por falecido, placa, agente..."
-                                className="rounded-xl border px-3 py-2 text-sm"
-                            />
-
-                            <select
-                                value={filtroTipo}
-                                onChange={(e) => setFiltroTipo(e.target.value)}
-                                className="rounded-xl border px-3 py-2 text-sm"
-                            >
-                                <option value="todos">Todos os tipos</option>
-                                <option value="remocao">Remoção</option>
-                                <option value="para_velorio">Para velório</option>
-                                <option value="para_sepultamento">Para sepultamento</option>
-                            </select>
-
-                            <label className="inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm">
-                                <input
-                                    type="checkbox"
-                                    checked={somenteComPlaca}
-                                    onChange={(e) => setSomenteComPlaca(e.target.checked)}
-                                />
-                                com placa
-                            </label>
-
-                            <button
-                                onClick={limparFiltrosAtendimentos}
-                                className="inline-flex w-full items-center justify-center rounded-xl border px-4 py-2 text-sm font-medium"
-                            >
-                                Limpar
-                            </button>
-
-                            <button
-                                onClick={exportarAtendimentosCsv}
-                                disabled={rowsFiltradas.length === 0}
-                                className="inline-flex w-full items-center justify-center rounded-xl border bg-white px-4 py-2 text-sm font-medium disabled:opacity-60 dark:bg-[#232B3F]"
-                            >
-                                Exportar CSV
-                            </button>
-                        </div>
-                    </div>
-
-                    {rowsFiltradas.length === 0 ? (
-                        <EmptyState title="Nenhum atendimento encontrado" text="Ajuste os filtros ou atualize os serviços." />
-                    ) : (
-                        <div className="space-y-3">
-                            {rowsFiltradas.map((row) => {
-                                const selected = selectedAtendimentoId === row.id;
-                                const pontos = parsePontosJson(row.pontos_json);
-
-                                return (
-                                    <div
-                                        key={row.id}
-                                        className={`rounded-2xl border p-4 ${selected ? "border-slate-900 bg-slate-50 dark:bg-[#1C2334]" : "bg-white dark:bg-[#232B3F]"}`}
-                                    >
-                                        <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-                                            <div>
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <h3 className="text-lg font-semibold">{row.falecido || "Sem falecido"}</h3>
-                                                    <Badge tone="slate">#{row.id}</Badge>
-                                                    <Badge tone="blue">{tipoLabel(row.tipo)}</Badge>
-                                                    {row.placa && <Badge tone="emerald">{placaComTraco(row.placa)}</Badge>}
-                                                </div>
-
-                                                <div className="mt-1 text-sm text-slate-600 dark:text-[#AEB9CF]">
-                                                    {row.veiculo_nome || "Sem veículo"} {row.agente ? `• Agente: ${row.agente}` : ""}
-                                                </div>
-
-                                                <div className="mt-2 grid gap-2 text-xs text-slate-500 md:grid-cols-2 xl:grid-cols-4 dark:text-[#AEB9CF]">
-                                                    <div>Sepultamento: {row.sepultamento_id ?? "-"}</div>
-                                                    <div>Motorista: {row.nome_motorista ?? "-"}</div>
-                                                    <div>Início: {fmtDataHora(row.inicio_iso || row.inicio_ts)}</div>
-                                                    <div>Fim: {fmtDataHora(row.fim_iso || row.fim_ts)}</div>
-                                                </div>
-                                            </div>
-
-                                            <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:min-w-[420px]">
-                                                <KPI label="Distância" value={fmtKm(row.distancia_km)} compact />
-                                                <KPI label="Vel. média" value={fmtKmH(row.velocidade_media)} compact />
-                                                <KPI label="Vel. máx." value={fmtKmH(row.velocidade_max)} compact />
-                                                <KPI label="Duração" value={fmtDur(row.duracao_s)} compact />
-                                            </div>
-                                        </div>
-
-                                        <div className="mt-3 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
-                                            <button
-                                                onClick={() => selecionarAtendimento(row)}
-                                                className="rounded-xl border px-3 py-2 text-xs font-medium"
-                                            >
-                                                selecionar
-                                            </button>
-
-                                            <button
-                                                onClick={() => consultarAtendimentoCompleto(row)}
-                                                disabled={loadingHistoricoVeicular || !row.placa}
-                                                className="rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-60"
-                                            >
-                                                consultar iTrack
-                                            </button>
-
-                                            <button
-                                                onClick={() => setRotaIds([row.id])}
-                                                className="rounded-xl border px-3 py-2 text-xs font-medium"
-                                            >
-                                                ver rota no mapa
-                                            </button>
-                                        </div>
-
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
-                </section>
-            )}
-
+            {/* 01/12/2026: a lista antiga (Atendimentos funerários, pelos pontos do app) deu lugar à lista por atendimento acima */}
             {rotaIds ? <ModalRota ids={rotaIds} onFechar={() => setRotaIds(null)} /> : null}
 
             {abaFrota && (
@@ -2402,9 +2274,13 @@ type FrotaEtapa = {
     km: number; duracao_seg: number; veiculo: string | null; placa: string | null; motorista: string | null; agente: string;
     sem_rastreador: boolean;
 };
+type FrotaEtapaItem = {
+    id: number; tipo: string; inicio: string; fim: string | null; km: number; duracao_seg: number; mov_seg: number; parado_seg: number | null;
+    vmax: number | null; veiculo: string; placa: string | null; motorista: string | null; agente: string; sem_rastreador: boolean; custo: number;
+};
 type FrotaAtendimento = {
-    sepultamento_id: number; falecido: string; inicio: string; etapas: Partial<Record<FrotaEtapaKey, FrotaEtapa>>;
-    km_total: number; duracao_seg: number; custo: number; telemetria_ids: number[];
+    sepultamento_id: number; falecido: string; inicio: string; fim?: string | null; etapas: Partial<Record<FrotaEtapaKey, FrotaEtapa>>;
+    lista?: FrotaEtapaItem[]; km_total: number; duracao_seg: number; mov_seg: number; parado_seg: number; vmax?: number; custo: number; telemetria_ids: number[];
 };
 type ResumoFrota = {
     periodo: { de: string; ate: string };
@@ -3006,10 +2882,44 @@ function ResumoAtendimentosFrota({
     onVerRota: (ids: number[]) => void;
     info?: string | null;
 }) {
-    const lista = resumo?.atendimentos ?? [];
+    // 01/12/2026: lista por atendimento; as etapas abrem dentro de cada um (km, tempo em movimento e parado)
+    const [busca, setBusca] = useState("");
+    const [abertos, setAbertos] = useState<Set<number>>(() => new Set());
+    const todos = resumo?.atendimentos ?? [];
+    const lista = useMemo(() => {
+        const q = busca.trim().toLowerCase();
+        if (!q) return todos;
+        return todos.filter((a) =>
+            [a.sepultamento_id, a.falecido, ...(a.lista ?? []).flatMap((e) => [e.veiculo, e.placa, e.motorista, e.agente])]
+                .join(" ")
+                .toLowerCase()
+                .includes(q)
+        );
+    }, [todos, busca]);
     const kmTotal = lista.reduce((s, a) => s + a.km_total, 0);
     const custoTotal = lista.reduce((s, a) => s + a.custo, 0);
-    const th = "px-2 py-2.5 text-[12px] font-extrabold uppercase tracking-wide";
+    const alternar = (id: number) =>
+        setAbertos((s) => {
+            const n = new Set(s);
+            if (n.has(id)) n.delete(id);
+            else n.add(id);
+            return n;
+        });
+    const exportar = () =>
+        baixarCsv(
+            `atendimentos-frota-${de}-a-${ate}.csv`,
+            ["Atendimento", "Falecido", "Etapa", "Início", "Fim", "Veículo", "Placa", "Motorista", "Agente", "Km", "Duração (min)", "Em movimento (min)", "Parado (min)", "Vel. máx.", "Custo"],
+            lista.flatMap((a) =>
+                (a.lista ?? []).map((e) => [
+                    a.sepultamento_id, a.falecido, tipoLabel(e.tipo), e.inicio, e.fim, e.veiculo, e.placa ?? "", e.motorista ?? "", e.agente,
+                    String(e.km).replace(".", ","), Math.round(e.duracao_seg / 60), e.parado_seg == null ? "" : Math.round(e.mov_seg / 60),
+                    e.parado_seg == null ? "" : Math.round(e.parado_seg / 60), e.vmax ?? "", String(e.custo).replace(".", ","),
+                ])
+            )
+        );
+    const chip = "rounded-xl bg-[#F1F4F8] px-3 py-2 dark:bg-[#1C2334]";
+    const rot = "text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-[#AEB9CF]";
+    const corEtapa: Record<string, string> = { remocao: "bg-[#313C55]", para_velorio: "bg-[#F2CB3F]", para_sepultamento: "bg-[#6E9A12]" };
 
     return (
         <div className="mb-5 flex flex-col gap-4">
@@ -3018,68 +2928,108 @@ function ResumoAtendimentosFrota({
             <section className="rounded-2xl border bg-white p-4 shadow-sm dark:bg-[#232B3F]">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h2 className="text-lg font-extrabold text-[#313C55] dark:text-white">Resumo por atendimento</h2>
-                        <p className="text-sm text-slate-500 dark:text-[#AEB9CF]">Veículo, motorista e km de cada etapa, duração e custo.</p>
+                        <h2 className="text-lg font-extrabold text-[#313C55] dark:text-white">Atendimentos</h2>
+                        <p className="text-sm text-slate-500 dark:text-[#AEB9CF]">Km de todas as etapas somado, duração, tempo em movimento e parado. Abra o atendimento para ver cada etapa.</p>
                     </div>
                     <div className="flex flex-wrap gap-2 text-[13px] font-bold text-[#313C55] dark:text-white">
-                        <span className="rounded-xl bg-[#F1F4F8] px-3 py-2 dark:bg-[#1C2334]">{lista.length} atendimentos</span>
-                        <span className="rounded-xl bg-[#F1F4F8] px-3 py-2 dark:bg-[#1C2334]">
-                            Média: {pfKm(lista.length ? kmTotal / lista.length : 0)} e {pfRs(lista.length ? custoTotal / lista.length : 0)}
-                        </span>
-                        <span className="rounded-xl bg-[#F1F4F8] px-3 py-2 dark:bg-[#1C2334]">Custo total: {pfRs(custoTotal)}</span>
+                        <span className={chip}>{lista.length} atendimentos</span>
+                        <span className={chip}>Média: {pfKm(lista.length ? kmTotal / lista.length : 0)} e {pfRs(lista.length ? custoTotal / lista.length : 0)}</span>
+                        <span className={chip}>Custo total: {pfRs(custoTotal)}</span>
                     </div>
                 </div>
+                <div className="mb-3 flex flex-wrap gap-2">
+                    <input
+                        value={busca}
+                        onChange={(e) => setBusca(e.target.value)}
+                        placeholder="Buscar por falecido, nº, veículo, placa, motorista..."
+                        className="h-10 min-w-[240px] flex-1 rounded-xl border-0 bg-[#F1F4F8] px-3 text-[15px] dark:bg-[#1C2334]"
+                    />
+                    <button type="button" onClick={exportar} disabled={!lista.length} className="inline-flex h-10 items-center justify-center rounded-xl border bg-white px-4 text-sm font-bold disabled:opacity-60 dark:bg-[#232B3F]">
+                        Exportar CSV
+                    </button>
+                </div>
                 {lista.length === 0 ? (
-                    <EmptyState title={loading ? "Carregando..." : "Nenhum atendimento no período"} text="Os atendimentos aparecem aqui com o km de cada etapa." />
+                    <EmptyState title={loading ? "Carregando..." : "Nenhum atendimento no período"} text="Escolha outro período acima (ex.: Mês passado)." />
                 ) : (
-                    <div className="overflow-x-auto">
-                        <table className="w-full min-w-[1080px] text-sm">
-                            <thead className="text-left text-slate-500 dark:text-[#AEB9CF]">
-                                <tr>
-                                    <th className={th}>Atendimento</th>
-                                    {FROTA_ETAPAS.map((k) => <th key={k} className={th}>{FROTA_ROTULO[k]}</th>)}
-                                    <th className={`${th} text-right`}>Km rastreador</th>
-                                    <th className={`${th} text-right`}>Duração</th>
-                                    <th className={`${th} text-right`}>Custo</th>
-                                    <th className={th} aria-label="Rota"></th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {lista.map((a) => (
-                                    <tr key={a.sepultamento_id} className="border-t dark:border-white/10">
-                                        <td className="px-2 py-3">
-                                            <div className="font-bold text-[#313C55] dark:text-white">#{a.sepultamento_id} · {a.falecido || "Sem nome"}</div>
-                                            <div className="text-xs text-slate-500 dark:text-[#AEB9CF]">{pfDataHora(a.inicio)}</div>
-                                        </td>
-                                        {FROTA_ETAPAS.map((k) => {
-                                            const e = a.etapas[k];
-                                            return (
-                                                <td key={k} className="px-2 py-3">
-                                                    {e ? (
-                                                        <>
-                                                            <div className="font-bold">{e.sem_rastreador ? "sem rastreador" : pfKm(e.km)}</div>
-                                                            <div className="text-xs text-slate-500 dark:text-[#AEB9CF]">
-                                                                {[e.veiculo, e.motorista || e.agente].filter(Boolean).join(" · ")}
-                                                            </div>
-                                                        </>
-                                                    ) : (
-                                                        <span className="text-slate-400">—</span>
-                                                    )}
-                                                </td>
-                                            );
-                                        })}
-                                        <td className="whitespace-nowrap px-2 py-3 text-right font-extrabold text-[#313C55] dark:text-white">{pfKm(a.km_total)}</td>
-                                        <td className="whitespace-nowrap px-2 py-3 text-right text-slate-500 dark:text-[#AEB9CF]">{pfDur(a.duracao_seg)}</td>
-                                        <td className="whitespace-nowrap px-2 py-3 text-right font-bold text-[#313C55] dark:text-white">{pfRs(a.custo)}</td>
-                                        <td className="px-2 py-2 text-right">
-                                            <button type="button" onClick={() => onVerRota(a.telemetria_ids)} className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-xl bg-[#E9EFF6] px-4 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white">
-                                                Ver rota
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                    <div className="divide-y rounded-xl border dark:divide-white/10 dark:border-white/10">
+                        {lista.map((a) => {
+                            const aberto = abertos.has(a.sepultamento_id);
+                            const etapas = a.lista ?? [];
+                            const semRastreio = etapas.length > 0 && etapas.every((e) => e.sem_rastreador);
+                            return (
+                                <div key={a.sepultamento_id}>
+                                    <div className="flex flex-col gap-3 px-3 py-3 xl:flex-row xl:items-center">
+                                        <button type="button" onClick={() => alternar(a.sepultamento_id)} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-expanded={aberto}>
+                                            <span className={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#F1F4F8] text-sm font-extrabold text-[#313C55] transition-transform dark:bg-[#1C2334] dark:text-white ${aberto ? "rotate-90" : ""}`} aria-hidden="true">›</span>
+                                            <div className="min-w-0">
+                                                <div className="truncate font-extrabold text-[#313C55] dark:text-white">#{a.sepultamento_id} · {a.falecido || "Sem nome"}</div>
+                                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-[#AEB9CF]">
+                                                    <span>{pfDataHora(a.inicio)} → {a.fim ? pfDataHora(a.fim) : "—"}</span>
+                                                    <span>·</span>
+                                                    {etapas.map((e) => (
+                                                        <span key={e.id} className="inline-flex items-center gap-1">
+                                                            <span className={`size-2 rounded-full ${corEtapa[e.tipo] ?? "bg-slate-400"}`} aria-hidden="true" />
+                                                            {FROTA_ROTULO[e.tipo as FrotaEtapaKey] ?? tipoLabel(e.tipo)}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </button>
+                                        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 xl:w-[560px]">
+                                            <div><div className={rot}>Distância</div><div className="font-extrabold text-[#313C55] dark:text-white">{semRastreio ? "sem rastreador" : pfKm(a.km_total)}</div></div>
+                                            <div><div className={rot}>Duração</div><div className="font-bold">{pfDur(a.duracao_seg)}</div></div>
+                                            <div><div className={rot}>Em movimento</div><div className="font-bold">{semRastreio ? "—" : pfDur(a.mov_seg)}</div></div>
+                                            <div><div className={rot}>Parado</div><div className="font-bold">{semRastreio ? "—" : pfDur(a.parado_seg)}</div></div>
+                                            <div><div className={rot}>Custo</div><div className="font-bold">{pfRs(a.custo)}</div></div>
+                                        </div>
+                                        <button type="button" onClick={() => onVerRota(a.telemetria_ids)} className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#E9EFF6] px-4 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white">
+                                            Ver rota
+                                        </button>
+                                    </div>
+                                    {aberto ? (
+                                        <div className="overflow-x-auto bg-[#F6F8FB] px-3 pb-3 dark:bg-[#1C2334]">
+                                            <table className="w-full min-w-[960px] text-sm">
+                                                <thead className="text-left text-slate-500 dark:text-[#AEB9CF]">
+                                                    <tr>
+                                                        {["Etapa", "Veículo", "Motorista / agente", "Horário", "Km", "Duração", "Em movimento", "Parado", "Vel. máx.", "Custo", ""].map((h, i) => (
+                                                            <th key={i} className={`px-2 py-2 text-[11px] font-extrabold uppercase tracking-wide ${i >= 4 && i <= 9 ? "text-right" : ""}`}>{h}</th>
+                                                        ))}
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {etapas.map((e) => (
+                                                        <tr key={e.id} className="border-t dark:border-white/10">
+                                                            <td className="px-2 py-2">
+                                                                <span className="inline-flex items-center gap-1.5 font-bold">
+                                                                    <span className={`size-2.5 rounded-full ${corEtapa[e.tipo] ?? "bg-slate-400"}`} aria-hidden="true" />
+                                                                    {tipoLabel(e.tipo)}
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-2 py-2">{e.veiculo}{e.placa ? ` · ${e.placa}` : ""}</td>
+                                                            <td className="px-2 py-2">{[e.motorista, e.agente].filter(Boolean).join(" / ") || "—"}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2">{pfDataHora(e.inicio)} → {e.fim ? String(e.fim).slice(11, 16) : "—"}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2 text-right font-extrabold text-[#313C55] dark:text-white">{e.sem_rastreador ? "sem rastreador" : `${e.km.toLocaleString("pt-BR")} km`}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2 text-right">{pfDur(e.duracao_seg)}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2 text-right">{e.parado_seg == null ? "—" : pfDur(e.mov_seg)}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2 text-right">{e.parado_seg == null ? "—" : pfDur(e.parado_seg)}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2 text-right">
+                                                                {e.vmax ? <span className={e.vmax >= LIMITE_VELOCIDADE_ALERTA ? `rounded-full px-2 py-0.5 font-extrabold ${corVel(e.vmax)}` : ""}>{e.vmax} km/h</span> : "—"}
+                                                            </td>
+                                                            <td className="whitespace-nowrap px-2 py-2 text-right">{pfRs(e.custo)}</td>
+                                                            <td className="px-2 py-1.5 text-right">
+                                                                <button type="button" onClick={() => onVerRota([e.id])} className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-xl border bg-white px-3 text-[13px] font-bold text-[#313C55] dark:bg-[#232B3F] dark:text-white">
+                                                                    Rota
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    ) : null}
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
             </section>
@@ -3295,6 +3245,15 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
         return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = corpo; };
     }, [onFechar]);
 
+    // 01/12/2026: o mapa ocupa a altura que sobra na tela, sem barra de rolagem no modal
+    const [alturaMapa, setAlturaMapa] = useState(480);
+    useEffect(() => {
+        const medir = () => setAlturaMapa(Math.max(260, Math.min(720, window.innerHeight - (dados && dados.length > 1 ? 390 : 330))));
+        medir();
+        window.addEventListener("resize", medir);
+        return () => window.removeEventListener("resize", medir);
+    }, [dados]);
+
     if (typeof document === "undefined") return null;
     const e = dados ? dados[sel] : null;
     const origem = e?.origem === "rastreador" ? "trajeto do rastreador" : e?.origem === "gravado" ? "pontos gravados pelo app" : "sem trajeto";
@@ -3306,7 +3265,7 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
                 aria-modal="true"
                 aria-label="Rota do atendimento"
                 onClick={(ev) => ev.stopPropagation()}
-                className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white lg:max-w-[1000px] lg:rounded-2xl dark:bg-[#232B3F]"
+                className="flex max-h-[96dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white lg:max-w-[1280px] lg:rounded-2xl dark:bg-[#232B3F]"
             >
                 <div className="flex items-center justify-between gap-3 border-b px-5 py-4 dark:border-white/10">
                     <div className="min-w-0">
@@ -3319,7 +3278,7 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
                         ×
                     </button>
                 </div>
-                <div className="flex flex-col gap-3 overflow-y-auto p-5">
+                <div className="flex flex-col gap-3 overflow-hidden p-5">
                     {erro ? <div className="rounded-xl bg-[#FDECEA] p-3 text-sm font-bold text-[#B42318]">{erro}</div> : null}
                     {dados && dados.length > 1 ? (
                         <div className="flex flex-wrap gap-2">
@@ -3356,7 +3315,7 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
                                 </div>
                             </div>
                             {e.pontos.length > 1 ? (
-                                <MapRoute pontos={e.pontos.map((p) => ({ lat: p.lat, lng: p.lng, t: p.t ?? undefined, v: p.v ?? undefined }))} height={440} smoothRoute={false} showSummary={false} />
+                                <MapRoute pontos={e.pontos.map((p) => ({ lat: p.lat, lng: p.lng, t: p.t ?? undefined, v: p.v ?? undefined }))} height={alturaMapa} smoothRoute={false} showSummary={false} />
                             ) : (
                                 <EmptyState title="Sem trajeto para esta etapa" text={e.placa ? "O rastreador não mandou posições válidas no horário da etapa." : "Etapa feita com veículo sem rastreador."} />
                             )}

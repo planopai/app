@@ -50,7 +50,7 @@ export function Icone({ nome, className = "h-5 w-5" }: { nome: string; className
         chevron: (<path d="m6 9 6 6 6-6" />),
         camera: (<><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></>),
         mais: (<><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></>),
-        novaconversa: (<><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.6A8 8 0 1 1 21 12z" /><path d="M12 9v6" /><path d="M9 12h6" /></>),
+        novaconversa: (<><path d="M20.5 11.5a8.5 8.5 0 0 1-12.3 7.6L3 20.5l1.4-5A8.5 8.5 0 1 1 20.5 11.5z" /><path d="M12 8v7" /><path d="M8.5 11.5h7" /></>), // 01/12/2026: + centrado no balão
     };
     return (
         <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

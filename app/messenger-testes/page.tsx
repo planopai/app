@@ -14,6 +14,7 @@ type Linha = { quem: "cliente" | "aurora" | "nota" | "sistema"; texto: string };
 type Cenario = { id: string; titulo: string; regras: string; max: number; origem?: "fixo" | "aprendizado" | "gestao"; db_id?: number; persona?: string | null };
 type Rascunho = { titulo: string; persona: string; regras: string; max: number; conflitos?: string[]; parecido?: string };
 type Avaliacao = { nota: number | null; aprovado: boolean | null; resumo?: string; pontos_fortes?: string[]; falhas?: { regra: string; trecho: string; sugestao?: string; gravidade?: "grave" | "ajuste" }[]; referencia?: { id: number; nota: number | null; aprovado: boolean | null } };
+type Ultimo = { id: number; rodada: string; cenario: string; nota: number | null; aprovado: boolean | null; criado_em: string };
 type Resultado = { id: number; rodada: string; cenario: string; titulo: string; nota: number | null; aprovado: boolean | null; avaliacao: Avaliacao; conversa: Linha[]; criado_em: string; por: string | null };
 
 // cenários marcados ficam guardados neste navegador (23/10/2026): cenário novo não entra marcado sozinho
@@ -116,6 +117,8 @@ function Simulador() {
 function Cenarios() {
     const [cenarios, setCenarios] = useState<Cenario[]>([]);
     const [resultados, setResultados] = useState<Resultado[]>([]);
+    // último resultado de cada cenário em todo o histórico (01/12/2026): a lista "resultados" traz só as 60 últimas linhas
+    const [ultimos, setUltimos] = useState<Ultimo[]>([]);
     const [marcados, setMarcados] = useState<string[]>([]);
     const [rodando, setRodando] = useState<{ cenario: string; linhas: Linha[] } | null>(null);
     const [status, setStatus] = useState({ claude: true, aurora: true });
@@ -139,6 +142,7 @@ function Cenarios() {
             cenariosRef.current = lista;
             setCenarios(lista);
             setResultados(r.resultados);
+            setUltimos(Array.isArray(r.ultimos) ? r.ultimos : []);
             setStatus({ claude: r.claude, aurora: r.aurora });
             if (!iniciou.current) {
                 // 1ª vez: a escolha guardada neste navegador; sem escolha, só os fixos. Cenário novo nunca entra marcado sozinho.
@@ -183,7 +187,7 @@ function Cenarios() {
         for (const id of ids) {
             const cen = cenariosRef.current.find((c) => c.id === id);
             if (!cen) continue;
-            const ref = repetir ? resultados.find((x) => x.cenario === id) : undefined;
+            const ref = repetir ? resultados.find((x) => x.cenario === id) || ultimos.find((x) => x.cenario === id) : undefined;
             if (repetir && !ref) continue; // nunca rodado: não há com o que comparar
             setRodando({ cenario: cen.titulo, linhas: [] });
             try {
@@ -237,8 +241,9 @@ function Cenarios() {
     const aprovados = daRodada.filter((r) => r.aprovado).length;
     const quedas = daRodada.filter((r) => r.avaliacao?.referencia?.nota != null && r.nota != null && r.nota < (r.avaliacao.referencia.nota as number)).length;
     // último resultado de cada cenário (a lista do servidor vem do mais novo para o mais antigo)
-    const ultimoDe = new Map<string, Resultado>();
+    const ultimoDe = new Map<string, Resultado | Ultimo>();
     for (const r of resultados) if (!ultimoDe.has(r.cenario)) ultimoDe.set(r.cenario, r);
+    for (const r of ultimos) if (!ultimoDe.has(r.cenario)) ultimoDe.set(r.cenario, r); // rodados antes das 60 últimas linhas
     const fixos = cenarios.filter((c) => c.origem === "fixo" || !c.origem);
     const aprendidos = cenarios.filter((c) => c.origem === "aprendizado");
     const daGestao = cenarios.filter((c) => c.origem === "gestao");

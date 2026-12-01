@@ -13,7 +13,8 @@ import { ocultarBarraCelular } from "@/components/barra/BarraCelular";
 import { useSemZoom } from "@/components/messenger/semZoom";
 import type { Aba, Conversa, EtiquetaCurta, Mensagem, Perfil, Setor } from "@/components/messenger/tipos";
 import { Abas, Icone, LinhaConversa, SeletorLista, TIPO_CONTATO_SELO } from "./components/Lista";
-import NovaConversaWhats from "./components/NovaConversaWhats";
+import NovaConversaWhats, { type NovaConversaInicial } from "./components/NovaConversaWhats";
+import { ListaContatos, type ContatoLista } from "./components/ContatosFrequentes";
 import JanelaConversa from "./components/Conversa";
 import { DetalhesGrupo, Encaminhar, EncerrarFila, EnviarContato, EtiquetasConversa, NovaConversa, Transferir } from "./components/Modais";
 import HistoricoClientes from "./components/Historico";
@@ -158,6 +159,9 @@ export default function MessengerPage() {
     const [filtroTipo, setFiltroTipo] = useState(""); // 27/10/2026: tipo de contato (fornecedor, prestador, parceiro, público)
     const [paraEncaminhar, setParaEncaminhar] = useState<Mensagem | null>(null);
     const [verHistorico, setVerHistorico] = useState(false);
+    // 01/12/2026: tela Contatos (botão no topo) e o contato que vai pré-preenchido na Nova conversa pelo WhatsApp
+    const [verContatos, setVerContatos] = useState(false);
+    const [preWhats, setPreWhats] = useState<NovaConversaInicial | null>(null);
     const [pastaEquipeAberta, setPastaEquipeAberta] = useState(false);
     // 24/11/2026: dentro de uma aba do computador o Messenger fica sempre no modo mais cheio (ocupa a aba inteira).
     // O botão de tela cheia saiu: com as abas, a diferença entre os dois modos era pequena.
@@ -773,6 +777,22 @@ export default function MessengerPage() {
 
     if (carregando && !perfil) return <div className="p-8 text-[#313C55] dark:text-white">Carregando o Messenger…</div>;
     if (verHistorico) return <HistoricoClientes embutido onVoltar={() => setVerHistorico(false)} />;
+    if (verContatos)
+        return (
+            <ListaContatos
+                onVoltar={() => setVerContatos(false)}
+                onEscolher={(c: ContatoLista) => {
+                    setVerContatos(false);
+                    if (c.pode_abrir && c.conversa_id) {
+                        setAba("tudo");
+                        abrirConversa(c.conversa_id);
+                    } else {
+                        setPreWhats({ telefone: c.telefone, nome: c.nome, tipo: c.tipo, empresa: c.empresa });
+                        setModal("whats");
+                    }
+                }}
+            />
+        );
 
     return (
         <div className={`flex ${selId ? "h-[calc(100dvh-var(--header-height))]" : "h-[calc(100dvh-var(--header-height)-4.25rem-env(safe-area-inset-bottom))]"} flex-col overflow-x-hidden bg-white text-[#1F2638] md:min-h-[560px] md:bg-[#F4F6F9] dark:bg-[#1C2334] dark:text-white md:dark:bg-[#1C2334] ${telaCheia ? "md:fixed md:inset-0 md:z-[1000] md:h-[100dvh] md:p-2" : "md:h-[calc(100dvh-var(--header-height))] md:p-4"}`}>
@@ -787,7 +807,11 @@ export default function MessengerPage() {
                 <div className={`${selId ? "hidden md:flex" : "flex"} min-h-0 flex-col border-r border-[#E6E9EE] dark:border-white/12`}>
                     <div className="flex items-center gap-1 pb-1 pl-4 pr-2 pt-3">
                         <h1 className="m-0 min-w-0 flex-1 truncate text-[26px] font-extrabold text-[#313C55] md:text-[22px] dark:text-white">Conversas</h1>
-                        <button type="button" onClick={() => setModal("nova")} className="hidden h-11 flex-none items-center gap-1.5 rounded-full bg-[#313C55] px-3.5 text-[14.5px] font-extrabold text-white shadow-sm hover:bg-[#262F45] md:flex dark:bg-[#3D6A99] dark:hover:bg-[#4A7AAB]" aria-label="Nova conversa" title="Nova conversa"><Icone nome="novaconversa" className="h-5 w-5" /><span className={painelCli && largo ? "hidden" : ""}>Nova conversa</span></button>
+                        {/* 01/12/2026: Contatos ao lado da Nova conversa; a Nova conversa vira só o ícone (balão com +) */}
+                        {(perfil?.atendente || perfil?.gestao) && (
+                            <button type="button" onClick={() => setVerContatos(true)} className="flex h-11 w-11 flex-none items-center justify-center rounded-full text-[#313C55] hover:bg-[#F0F2F5] dark:text-white dark:hover:bg-white/10" aria-label="Contatos" title="Contatos"><Icone nome="users" className="h-[22px] w-[22px]" /></button>
+                        )}
+                        <button type="button" onClick={() => setModal("nova")} className="hidden h-11 w-11 flex-none items-center justify-center rounded-full bg-[#313C55] text-white shadow-sm hover:bg-[#262F45] md:flex dark:bg-[#3D6A99] dark:hover:bg-[#4A7AAB]" aria-label="Nova conversa" title="Nova conversa"><Icone nome="novaconversa" className="h-6 w-6" /></button>
                         <button type="button" onClick={() => setVerHistorico(true)} className="flex h-11 w-11 items-center justify-center rounded-full text-[#313C55] hover:bg-[#F0F2F5] dark:text-white dark:hover:bg-white/10" aria-label="Histórico de clientes" title="Histórico de clientes"><Icone nome="clock" className="h-[22px] w-[22px]" /></button>
                     </div>
                     <div className="flex flex-col gap-2 px-4 pb-2 pt-1">
@@ -976,7 +1000,7 @@ export default function MessengerPage() {
                 <NovaConversa online={presenca.online} grupoInicial={modal === "grupo"} onFechar={() => setModal(null)} onAberta={(c) => { setModal(null); carregarListas(); setAba(c.tipo === "grupo" ? "grupos" : "equipe"); abrirConversa(c.id); }} onWhatsApp={perfil?.atendente ? () => setModal("whats") : undefined} />
             )}
             {modal === "whats" && (
-                <NovaConversaWhats onFechar={() => setModal(null)} onAberta={(id) => { setModal(null); carregarListas(); setAba("clientes"); abrirConversa(id); }} />
+                <NovaConversaWhats inicial={preWhats} onFechar={() => { setModal(null); setPreWhats(null); }} onAberta={(id) => { setModal(null); setPreWhats(null); carregarListas(); setAba("clientes"); abrirConversa(id); }} />
             )}
             {modal === "transferir" && conversaSel && (
                 <Transferir conversa={conversaSel} onFechar={() => setModal(null)} onFeito={() => { setModal(null); setAviso("Conversa transferida."); if (perfil?.gestao) abrirConversa(conversaSel.id, true); else fecharConversa(); carregarListas(); }} />

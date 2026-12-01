@@ -5,8 +5,10 @@
  * topo e, abaixo, os mais conversados dos últimos 90 dias, com busca por nome, empresa ou número. Tocar num contato
  * preenche celular, nome, tipo e empresa. Clientes só aparecem nos mais conversados e na busca para a Gestão.
  * Servidor: aurora_09.php (contatos, favorito).
+ * 01/12/2026: ListaContatos — tela "Contatos" do Messenger (botão no topo, ao lado da Nova conversa): todos os contatos
+ * salvos, com busca, filtros, colunas ordenáveis e paginação; tocar abre a conversa. Servidor: aurora_30.php.
  */
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { IconStar, IconStarFilled } from "@tabler/icons-react";
 import { apiJson, API_BASE } from "@/components/messenger/api";
 
@@ -115,6 +117,202 @@ export default function ContatosFrequentes({ onEscolher }: { onEscolher: (c: Con
                     )}
                 </div>
             )}
+        </div>
+    );
+}
+
+// ===== Tela "Contatos" do Messenger (01/12/2026) =====
+
+export type ContatoLista = {
+    id: number; nome: string; salvo: boolean; telefone: string; canal: string; tipo: string; empresa: string | null; favorito: boolean;
+    criado_em: string | null; conversa_id: number | null; ultima: string | null; situacao: string; em_aberto: boolean; pode_abrir: boolean;
+};
+type Ordem = "nome" | "telefone" | "tipo" | "empresa" | "ultima" | "criado";
+const CANAL_NOME: Record<string, string> = { whatsapp: "WhatsApp", site: "Site", facebook: "Facebook", instagram: "Instagram" };
+const URL_CONTATOS = `${API_BASE}/aurora_30.php`;
+
+function dataCurta(iso: string | null) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+}
+
+/** Tela cheia dentro do Messenger. onEscolher recebe o contato tocado; quem chama decide se abre a conversa ou a Nova conversa. */
+export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; onEscolher: (c: ContatoLista) => void }) {
+    const [q, setQ] = useState("");
+    const [tipo, setTipo] = useState("");
+    const [canal, setCanal] = useState("");
+    const [favoritos, setFavoritos] = useState(false);
+    const [salvos, setSalvos] = useState(false);
+    const [ordem, setOrdem] = useState<Ordem>("nome");
+    const [dir, setDir] = useState<"asc" | "desc">("asc");
+    const [lista, setLista] = useState<ContatoLista[]>([]);
+    const [total, setTotal] = useState(0);
+    const [pagina, setPagina] = useState(1);
+    const [carregando, setCarregando] = useState(false);
+    const [erro, setErro] = useState("");
+    const [aviso, setAviso] = useState("");
+    const pedido = useRef(0);
+
+    const carregar = useCallback(async (pag: number) => {
+        const meu = ++pedido.current;
+        setCarregando(true);
+        try {
+            const u = new URL(URL_CONTATOS);
+            u.searchParams.set("action", "contatos");
+            if (q.trim().length >= 2) u.searchParams.set("q", q.trim());
+            if (tipo) u.searchParams.set("tipo", tipo);
+            if (canal) u.searchParams.set("canal", canal);
+            if (favoritos) u.searchParams.set("favoritos", "1");
+            if (salvos) u.searchParams.set("salvos", "1");
+            u.searchParams.set("ordem", ordem);
+            u.searchParams.set("dir", dir);
+            u.searchParams.set("pagina", String(pag));
+            u.searchParams.set("_", String(Date.now()));
+            const r = await apiJson(u.toString());
+            if (meu !== pedido.current) return;
+            const d = r.dados as { contatos: ContatoLista[]; total: number; pagina: number };
+            setLista((l) => (pag === 1 ? d.contatos : [...l, ...d.contatos]));
+            setTotal(d.total);
+            setPagina(pag);
+            setErro("");
+        } catch (e: any) {
+            if (meu === pedido.current) setErro(e?.message || "Não foi possível carregar os contatos.");
+        } finally {
+            if (meu === pedido.current) setCarregando(false);
+        }
+    }, [q, tipo, canal, favoritos, salvos, ordem, dir]);
+
+    useEffect(() => {
+        const t = setTimeout(() => carregar(1), q ? 350 : 0);
+        return () => clearTimeout(t);
+    }, [carregar, q]);
+
+    useEffect(() => {
+        const esc = (e: KeyboardEvent) => e.key === "Escape" && onVoltar();
+        window.addEventListener("keydown", esc);
+        return () => window.removeEventListener("keydown", esc);
+    }, [onVoltar]);
+
+    const ordenar = (o: Ordem) => {
+        if (o === ordem) setDir((d) => (d === "asc" ? "desc" : "asc"));
+        else {
+            setOrdem(o);
+            setDir(o === "ultima" || o === "criado" ? "desc" : "asc");
+        }
+    };
+
+    async function estrela(c: ContatoLista) {
+        try {
+            await apiJson(`${API_BASE}/aurora_09.php?action=favorito`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ contato_id: c.id, favorito: !c.favorito }),
+            });
+            setLista((l) => l.map((x) => (x.id === c.id ? { ...x, favorito: !c.favorito } : x)));
+        } catch (e: any) {
+            setErro(e?.message || "Não foi possível marcar.");
+        }
+    }
+
+    const tocar = (c: ContatoLista) => {
+        setAviso("");
+        if (c.pode_abrir && c.conversa_id) return onEscolher(c);
+        if (c.em_aberto) return setAviso(`${c.nome || telefoneBonito(c.telefone)}: ${c.situacao}. Peça a transferência a quem está atendendo.`);
+        if (!c.telefone || c.telefone.length < 10) return setAviso(`${c.nome || "Este contato"} veio pelo ${CANAL_NOME[c.canal] || c.canal} e não tem celular salvo: não dá para abrir uma conversa pelo WhatsApp.`);
+        onEscolher(c);
+    };
+
+    const cab = (o: Ordem, t: string, extra = "") => (
+        <button type="button" onClick={() => ordenar(o)} className={`flex items-center gap-1 text-left uppercase tracking-wider ${ordem === o ? "text-[#313C55] dark:text-white" : ""} ${extra}`} aria-label={`Ordenar por ${t}`}>
+            {t}<span className="text-[10px]">{ordem === o ? (dir === "asc" ? "▲" : "▼") : ""}</span>
+        </button>
+    );
+    const pilula = (ativo: boolean) => `h-11 rounded-full border px-4 text-sm font-extrabold ${ativo ? "border-[#313C55] bg-[#313C55] text-white dark:border-[#3D6A99] dark:bg-[#3D6A99]" : "border-[#C9D1DE] bg-white text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white"}`;
+    const selectCls = "h-11 rounded-xl border border-[#E1E5EC] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/12 dark:bg-[#232B3F] dark:text-white";
+    const grade = "md:grid-cols-[36px_minmax(0,1.5fr)_150px_110px_minmax(0,1fr)_100px_minmax(0,1fr)]";
+
+    return (
+        <div className="h-full overflow-y-auto bg-[#F4F6F9] p-4 text-[#313C55] md:p-8 dark:bg-[#1C2334] dark:text-white">
+            <div className="mx-auto flex max-w-[1280px] flex-col gap-4">
+                <div className="flex items-center gap-4">
+                    <div className="hidden h-14 w-14 flex-none items-center justify-center rounded-[18px] bg-[#313C55] text-white md:flex dark:bg-[#3D6A99]">
+                        <svg viewBox="0 0 24 24" className="h-[26px] w-[26px]" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <h1 className="m-0 text-2xl font-extrabold md:text-[32px]">Contatos</h1>
+                        <p className="mt-1 text-[15px] text-[#5B6478] dark:text-[#AEB9CF]">{total.toLocaleString("pt-BR")} contato{total === 1 ? "" : "s"}. Toque para abrir a conversa.</p>
+                    </div>
+                    <button type="button" onClick={onVoltar} className="flex h-11 items-center rounded-xl border border-[#C9D1DE] bg-white px-4 text-sm font-bold dark:border-white/25 dark:bg-[#232B3F]">Voltar ao Messenger</button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                    <label className="flex h-11 min-w-[240px] flex-1 items-center gap-2.5 rounded-xl bg-white px-3.5 text-[#5B6478] dark:bg-[#232B3F] dark:text-[#AEB9CF]">
+                        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+                        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nome, empresa ou número" aria-label="Buscar contato" className="min-w-0 flex-1 bg-transparent text-[16px] text-[#313C55] outline-none dark:text-white" />
+                    </label>
+                    <select value={tipo} onChange={(e) => setTipo(e.target.value)} className={selectCls} aria-label="Tipo de contato">
+                        <option value="">Todos os tipos</option>
+                        {Object.entries(TIPO_NOME).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                    </select>
+                    <select value={canal} onChange={(e) => setCanal(e.target.value)} className={selectCls} aria-label="Canal">
+                        <option value="">Todos os canais</option>
+                        {Object.entries(CANAL_NOME).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                    </select>
+                    <button type="button" onClick={() => setFavoritos((v) => !v)} className={pilula(favoritos)}>★ Favoritos</button>
+                    <button type="button" onClick={() => setSalvos((v) => !v)} className={pilula(salvos)}>Com nome salvo</button>
+                </div>
+                {/* no celular as colunas viram estes botões de ordem */}
+                <div className="flex flex-wrap gap-2 text-[12px] font-extrabold text-[#5B6478] md:hidden dark:text-[#AEB9CF]">
+                    <span className="self-center uppercase tracking-wider">Ordenar:</span>
+                    {([["nome", "Nome"], ["ultima", "Última conversa"], ["tipo", "Tipo"], ["empresa", "Empresa"]] as [Ordem, string][]).map(([o, t]) => (
+                        <button key={o} type="button" onClick={() => ordenar(o)} className={`rounded-full border px-3 py-1.5 ${ordem === o ? "border-[#313C55] bg-[#313C55] text-white dark:border-[#3D6A99] dark:bg-[#3D6A99]" : "border-[#C9D1DE] bg-white dark:border-white/25 dark:bg-[#232B3F]"}`}>
+                            {t}{ordem === o ? (dir === "asc" ? " ▲" : " ▼") : ""}
+                        </button>
+                    ))}
+                </div>
+                {erro && <div className="rounded-xl border border-[#B42318] bg-[#FDECEA] px-4 py-2 text-sm font-bold text-[#B42318] dark:border-[#FF9C92]/60 dark:bg-[#FF9C92]/15 dark:text-[#FF9C92]">{erro}</div>}
+                {aviso && (
+                    <div className="flex items-center gap-3 rounded-xl border border-[#C9A21E] bg-[#FBF0C9] px-4 py-2 text-sm font-bold text-[#5C4600]">
+                        <span className="flex-1">{aviso}</span>
+                        <button type="button" onClick={() => setAviso("")} aria-label="Fechar aviso" className="text-lg leading-none">×</button>
+                    </div>
+                )}
+                <div className="overflow-hidden rounded-2xl border border-[#E1E5EC] bg-white dark:border-white/12 dark:bg-[#232B3F]">
+                    <div className={`sticky top-0 z-10 hidden ${grade} gap-3 bg-[#F6F8FB] px-4 py-2.5 text-[11px] font-extrabold text-[#5B6478] md:grid dark:bg-[#1C2334] dark:text-[#AEB9CF]`}>
+                        <span />
+                        {cab("nome", "Nome")}{cab("telefone", "Telefone")}{cab("tipo", "Tipo")}{cab("empresa", "Empresa")}{cab("ultima", "Última conversa")}
+                        <span className="uppercase tracking-wider">Situação</span>
+                    </div>
+                    {lista.map((c) => (
+                        <div key={c.id} className={`grid grid-cols-[36px_minmax(0,1fr)] items-center gap-x-3 border-b border-[#EEF0F3] px-4 py-2 last:border-0 hover:bg-[#F6F8FB] ${grade} dark:border-white/10 dark:hover:bg-white/5`}>
+                            <button type="button" onClick={() => estrela(c)} className="flex h-9 w-9 items-center justify-center" aria-label={c.favorito ? "Tirar dos favoritos" : "Marcar como favorito"} title={c.favorito ? "Tirar dos favoritos" : "Marcar como favorito"}>
+                                {c.favorito ? <IconStarFilled size={19} className="text-[#E4BC30]" /> : <IconStar size={19} className="text-[#8A93A6]" />}
+                            </button>
+                            <button type="button" onClick={() => tocar(c)} className="col-span-1 grid min-h-[48px] min-w-0 items-center gap-x-3 text-left md:col-span-6 md:grid-cols-[minmax(0,1.5fr)_150px_110px_minmax(0,1fr)_100px_minmax(0,1fr)]">
+                                <span className="min-w-0">
+                                    <span className="block truncate text-[15px] font-extrabold">{c.nome || telefoneBonito(c.telefone) || "Sem nome"}</span>
+                                    <span className="block truncate text-[12.5px] text-[#5B6478] md:hidden dark:text-[#AEB9CF]">
+                                        {[TIPO_NOME[c.tipo] || "Cliente", c.empresa, c.nome ? telefoneBonito(c.telefone) : null, c.ultima ? `última ${dataCurta(c.ultima)}` : null, c.situacao || null].filter(Boolean).join(" · ")}
+                                    </span>
+                                    {c.canal !== "whatsapp" && <span className="hidden text-[12px] text-[#5B6478] md:block dark:text-[#AEB9CF]">{CANAL_NOME[c.canal] || c.canal}</span>}
+                                </span>
+                                <span className="hidden truncate text-[14px] md:block">{c.telefone ? telefoneBonito(c.telefone) : "—"}</span>
+                                <span className="hidden truncate text-[14px] md:block">{TIPO_NOME[c.tipo] || "Cliente"}</span>
+                                <span className="hidden truncate text-[14px] md:block">{c.empresa || "—"}</span>
+                                <span className="hidden text-[14px] md:block">{dataCurta(c.ultima)}</span>
+                                <span className={`hidden truncate text-[13px] font-bold md:block ${c.em_aberto ? "text-[#3D6A99] dark:text-[#A9BED6]" : "text-[#5B6478] dark:text-[#AEB9CF]"}`}>{c.situacao || (c.conversa_id ? "Encerrada" : "Sem conversa")}</span>
+                            </button>
+                        </div>
+                    ))}
+                    {!carregando && lista.length === 0 && !erro && <p className="m-0 px-4 py-6 text-center text-[14px] text-[#6B7488] dark:text-[#AEB9CF]">Nenhum contato encontrado com esses filtros.</p>}
+                    {carregando && <p className="m-0 px-4 py-4 text-center text-[14px] text-[#6B7488] dark:text-[#AEB9CF]">Carregando…</p>}
+                    {!carregando && lista.length < total && (
+                        <div className="p-3 text-center">
+                            <button type="button" onClick={() => carregar(pagina + 1)} className="h-11 rounded-xl border border-[#C9D1DE] bg-white px-5 text-sm font-extrabold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white">Carregar mais ({(total - lista.length).toLocaleString("pt-BR")} restantes)</button>
+                        </div>
+                    )}
+                </div>
+            </div>
         </div>
     );
 }

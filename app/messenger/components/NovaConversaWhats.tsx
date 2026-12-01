@@ -31,7 +31,9 @@ const btnPri = "inline-flex h-11 items-center justify-center rounded-xl bg-[#313
 type Canal = { id: number; nome: string; detalhe: string; estado: string; telefone: string | null };
 const URL_CANAIS = `${API_BASE}/aurora_23.php`;
 
-export default function NovaConversaWhats({ onFechar, onAberta }: { onFechar: () => void; onAberta: (conversaId: number, externo?: boolean) => void }) {
+export type NovaConversaInicial = { telefone: string; nome: string; tipo: string; empresa: string | null };
+// 01/12/2026: "inicial" = contato escolhido na tela Contatos, quando a conversa dele não pode ser aberta direto
+export default function NovaConversaWhats({ onFechar, onAberta, inicial }: { onFechar: () => void; onAberta: (conversaId: number, externo?: boolean) => void; inicial?: NovaConversaInicial | null }) {
     // 24/11/2026: canais (Oficial + números do WhatsApp Web que a pessoa usa) e o canal vinculado ao contato
     const [canais, setCanais] = useState<Canal[]>([]);
     const [canal, setCanal] = useState(0);
@@ -41,10 +43,10 @@ export default function NovaConversaWhats({ onFechar, onAberta }: { onFechar: ()
     useEffect(() => {
         apiJson(`${URL_CANAIS}?action=canais&_=${Date.now()}`, undefined, false).then((j: any) => setCanais(Array.isArray(j.dados) ? j.dados : [])).catch(() => setCanais([]));
     }, []);
-    const [telefone, setTelefone] = useState("");
-    const [nome, setNome] = useState("");
-    const [tipo, setTipo] = useState("cliente");
-    const [empresa, setEmpresa] = useState("");
+    const [telefone, setTelefone] = useState(inicial ? telefoneBonito(inicial.telefone) : "");
+    const [nome, setNome] = useState(inicial?.nome || "");
+    const [tipo, setTipo] = useState(inicial && TIPOS_CONTATO.some(([v]) => v === inicial.tipo) ? inicial.tipo : "cliente");
+    const [empresa, setEmpresa] = useState(inicial?.empresa || "");
     // 24/11/2026: a mensagem de abertura é escolhida por motivo (SeletorModelo)
     const [escolha, setEscolha] = useState<EstadoModelo>({ modelo: null, params: [], texto: "", pronto: false });
     const [erro, setErro] = useState("");
