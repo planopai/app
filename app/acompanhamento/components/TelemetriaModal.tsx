@@ -37,7 +37,7 @@ export type TelemetriaHandle = {
 const VEICULOS_FIXOS: VeiculoOpcao[] = [
     { nome: "STRADA", placa: "RDR8G25" },
     { nome: "S10", placa: "PRY7H63" },
-    { nome: "SPRINTER", placa: "RDG9170" },
+    { nome: "SPRINTER", placa: "RDG9I70" },
     { nome: "DOBLO", placa: "OZP9875" },
     { nome: "SAVEIRO", placa: "RCQ5B26" },
     { nome: "HILUX", placa: "SKT5G28" },
