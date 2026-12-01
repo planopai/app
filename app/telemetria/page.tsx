@@ -1518,6 +1518,7 @@ export default function TelemetriaOperacionalPage() {
         setLoadingResumo(true);
         setErroResumo(null);
         let novas = 0;
+        let ultimo: any = null;
         try {
             for (let i = 0; i < 40; i++) {
                 const r = await fetch(`${TELEMETRIA_01_URL}?action=sincronizar`, { method: "POST", credentials: "include", cache: "no-store" });
@@ -1528,11 +1529,19 @@ export default function TelemetriaOperacionalPage() {
                 const j = await r.json().catch(() => null);
                 if (!j || j.erro) throw new Error(j?.msg || `Falha ao buscar na iTrack (HTTP ${r.status}).`);
                 const d = j.dados || {};
+                ultimo = d;
                 novas += Number(d.posicoes || 0);
                 setInfoItrack(`Buscando na iTrack: ${novas.toLocaleString("pt-BR")} posições recebidas, até ${pfDataHora(d.ultima_posicao)}...`);
                 if (d.em_dia || !d.janelas) break;
             }
-            setInfoItrack(`Busca concluída: ${novas.toLocaleString("pt-BR")} posições recebidas.`);
+            if (novas > 0 || !ultimo) {
+                setInfoItrack(`Busca concluída: ${novas.toLocaleString("pt-BR")} posições recebidas.`);
+            } else {
+                // 01/12/2026: sem posições, mostra o que a iTrack respondeu (frota e cada placa)
+                const msgs = Object.entries(ultimo.mensagens_itrack || {}).map(([k, v]) => `${k.length === 7 ? `${k.slice(0, 3)}-${k.slice(3)}` : k}: ${v || "sem resposta"}`);
+                const teste = ultimo.diagnostico?.frota_24h ? ` Teste da frota nas últimas 24 h: ${ultimo.diagnostico.frota_24h.mensagem || "sem mensagem"}.` : "";
+                setInfoItrack(`A iTrack não devolveu posições (modo ${ultimo.modo === "frota" ? "frota" : "placa por placa"}, buscado até ${pfDataHora(ultimo.buscado_ate)}).${teste} Respostas: ${msgs.join(" · ") || "nenhuma"}.`);
+            }
         } catch (e: any) {
             setErroResumo(e?.message || "Falha ao buscar na iTrack.");
             setInfoItrack(null);
