@@ -31,7 +31,7 @@ export const MENU_APROVADO: ConfigMenu = {
         ]),
         m("financeiro", "Financeiro", "OS, contas, caixas e resultados", "currency-dollar", [
             ["minhasos", "Ordem de Serviço"], ["financeiro", "Ordem de Serviço"], ["os-relatorio", "Ordem de Serviço"], ["convenio", "Ordem de Serviço"],
-            ["contas-pagar", "Saídas"], ["cartao-credito", "Saídas"],
+            ["contas-pagar", "Saídas"], ["cartao-credito", "Saídas"], ["abastecimentos", "Saídas"],
             ["tesouraria", "Dinheiro e Recebimentos"], ["contas-receber", "Dinheiro e Recebimentos"], ["messenger-comprovantes", "Dinheiro e Recebimentos"],
             ["dre", "Resultados"], ["fluxo-caixa", "Resultados"], ["fin-orcamento", "Resultados"], ["resultados", "Resultados"], ["financeiro-config", "Resultados"],
         ]),
@@ -86,6 +86,7 @@ export const MENU_APROVADO: ConfigMenu = {
         "os-relatorio": "Relatórios",
         "contas-pagar": "Contas a Pagar",
         "cartao-credito": "Cartão de Crédito",
+        abastecimentos: "Abastecimentos",
         "contas-receber": "Contas a Receber",
         resultados: "Fechamento e Contador",
         "financeiro-config": "Configurações do Financeiro",

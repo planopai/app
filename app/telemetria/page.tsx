@@ -721,6 +721,7 @@ function LiveVehiclesMap({
     height = 430,
     loading = false,
     lastUpdate,
+    fitKey = "",
 }: {
     veiculos: ItrackVeiculo[];
     selectedPlaca?: string;
@@ -728,11 +729,19 @@ function LiveVehiclesMap({
     height?: number;
     loading?: boolean;
     lastUpdate?: Date | null;
+    fitKey?: string;
 }) {
     const mapDivRef = useRef<HTMLDivElement | null>(null);
     const mapRef = useRef<any>(null);
     const markersRef = useRef<Map<string, any>>(new Map());
     const didInitialFitRef = useRef(false);
+    // 01/12/2026: o mapa travava no zoom porque cada atualização (10 s) e cada renderização da tela recriavam todos os ícones.
+    const onSelectRef = useRef(onSelect);
+    onSelectRef.current = onSelect;
+    const veicPorPlacaRef = useRef<Map<string, ItrackVeiculo>>(new Map());
+    const iconeRef = useRef<Map<string, string>>(new Map());
+    const popupRef = useRef<Map<string, string>>(new Map());
+    const fitKeyRef = useRef<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const valid = useMemo(() => {
@@ -748,7 +757,7 @@ function LiveVehiclesMap({
             if (!mapDivRef.current) return;
 
             if (valid.length === 0) {
-                setError("Nenhum veículo com latitude/longitude para exibir.");
+                setError("Nenhum veículo para mostrar no mapa.");
                 markersRef.current.forEach((marker) => {
                     try { mapRef.current?.removeLayer(marker); } catch { }
                 });
@@ -774,6 +783,9 @@ function LiveVehiclesMap({
                         maxZoom: 19,
                         attribution: "&copy; OpenStreetMap",
                     }).addTo(mapRef.current);
+                    setTimeout(() => {
+                        try { mapRef.current?.invalidateSize(); } catch { }
+                    }, 120);
                 }
 
                 const map = mapRef.current;
@@ -807,27 +819,38 @@ function LiveVehiclesMap({
                     });
 
                     const existing = markersRef.current.get(placa);
+                    const popup = liveVehiclePopup(v);
+                    veicPorPlacaRef.current.set(placa, v);
 
                     if (existing) {
-                        existing.setLatLng([p.lat, p.lng]);
-                        existing.setIcon(icon);
-                        existing.setPopupContent(liveVehiclePopup(v));
+                        const ll = existing.getLatLng();
+                        if (!ll || ll.lat !== p.lat || ll.lng !== p.lng) existing.setLatLng([p.lat, p.lng]);
+                        if (iconeRef.current.get(placa) !== html) existing.setIcon(icon);
+                        if (popupRef.current.get(placa) !== popup) existing.setPopupContent(popup);
                     } else {
                         const marker = L.marker([p.lat, p.lng], { icon }).addTo(map);
-                        marker.bindPopup(liveVehiclePopup(v));
-                        marker.on("click", () => onSelect?.(v));
+                        marker.bindPopup(popup);
+                        marker.on("click", () => {
+                            const atual = veicPorPlacaRef.current.get(placa);
+                            if (atual) onSelectRef.current?.(atual);
+                        });
                         markersRef.current.set(placa, marker);
                     }
+                    iconeRef.current.set(placa, html);
+                    popupRef.current.set(placa, popup);
                 });
 
                 markersRef.current.forEach((marker, placa) => {
                     if (!currentKeys.has(placa)) {
                         try { map.removeLayer(marker); } catch { }
                         markersRef.current.delete(placa);
+                        iconeRef.current.delete(placa);
+                        popupRef.current.delete(placa);
                     }
                 });
 
-                if (!didInitialFitRef.current && bounds.length > 0) {
+                if ((!didInitialFitRef.current || fitKeyRef.current !== fitKey) && bounds.length > 0) {
+                    fitKeyRef.current = fitKey;
                     if (bounds.length === 1) {
                         map.setView(bounds[0], 15);
                     } else {
@@ -835,10 +858,6 @@ function LiveVehiclesMap({
                     }
                     didInitialFitRef.current = true;
                 }
-
-                setTimeout(() => {
-                    try { map.invalidateSize(); } catch { }
-                }, 80);
             } catch (e: any) {
                 setError(e?.message || "Falha ao carregar o mapa ao vivo.");
             }
@@ -849,7 +868,7 @@ function LiveVehiclesMap({
         return () => {
             canceled = true;
         };
-    }, [valid, selectedPlaca, onSelect]);
+    }, [valid, selectedPlaca, fitKey]);
 
     useEffect(() => {
         return () => {
@@ -876,7 +895,6 @@ function LiveVehiclesMap({
                     align-items: center;
                     justify-content: center;
                     transform: translateY(-4px);
-                    filter: drop-shadow(0 8px 12px rgba(15, 23, 42, 0.25));
                 }
                 .live-car-emoji {
                     position: relative;
@@ -892,7 +910,6 @@ function LiveVehiclesMap({
                     line-height: 1;
                 }
                 .live-car-marker.is-moving .live-car-emoji {
-                    animation: liveCarBounce 0.9s ease-in-out infinite;
                     background: #059669;
                 }
                 .live-car-marker.is-selected .live-car-emoji {
@@ -922,7 +939,6 @@ function LiveVehiclesMap({
                     height: 46px;
                     border-radius: 999px;
                     background: rgba(16, 185, 129, 0.25);
-                    animation: liveCarPulse 1.25s ease-out infinite;
                 }
                 @keyframes liveCarPulse {
                     0% { transform: scale(0.55); opacity: 0.95; }
@@ -971,6 +987,8 @@ export default function TelemetriaOperacionalPage() {
     const [erroResumo, setErroResumo] = useState<string | null>(null);
     const [resumoDe, setResumoDe] = useState(() => { const d = new Date(); return pfYmd(new Date(d.getFullYear(), d.getMonth(), 1)); });
     const [resumoAte, setResumoAte] = useState(() => pfYmd(new Date()));
+    const [infoItrack, setInfoItrack] = useState<string | null>(null);
+    const [rotaIds, setRotaIds] = useState<number[] | null>(null);
 
     const [rows, setRows] = useState<TelemetriaRegistro[]>([]);
     const [veiculos, setVeiculos] = useState<ItrackVeiculo[]>([]);
@@ -1499,18 +1517,25 @@ export default function TelemetriaOperacionalPage() {
     const atualizarItrack = useCallback(async () => {
         setLoadingResumo(true);
         setErroResumo(null);
+        let novas = 0;
         try {
-            const r = await fetch(`${TELEMETRIA_01_URL}?action=sincronizar`, { method: "POST", credentials: "include", cache: "no-store" });
-            if (r.status === 401) {
-                window.location.href = "/login";
-                return;
+            for (let i = 0; i < 40; i++) {
+                const r = await fetch(`${TELEMETRIA_01_URL}?action=sincronizar`, { method: "POST", credentials: "include", cache: "no-store" });
+                if (r.status === 401) {
+                    window.location.href = "/login";
+                    return;
+                }
+                const j = await r.json().catch(() => null);
+                if (!j || j.erro) throw new Error(j?.msg || `Falha ao buscar na iTrack (HTTP ${r.status}).`);
+                const d = j.dados || {};
+                novas += Number(d.posicoes || 0);
+                setInfoItrack(`Buscando na iTrack: ${novas.toLocaleString("pt-BR")} posições recebidas, até ${pfDataHora(d.ultima_posicao)}...`);
+                if (d.em_dia || !d.janelas) break;
             }
-            const j = await r.json().catch(() => null);
-            if (!j || j.erro) throw new Error(j?.msg || `Falha ao buscar na iTrack (HTTP ${r.status}).`);
+            setInfoItrack(`Busca concluída: ${novas.toLocaleString("pt-BR")} posições recebidas.`);
         } catch (e: any) {
             setErroResumo(e?.message || "Falha ao buscar na iTrack.");
-            setLoadingResumo(false);
-            return;
+            setInfoItrack(null);
         }
         await fetchResumo();
     }, [fetchResumo]);
@@ -1533,64 +1558,6 @@ export default function TelemetriaOperacionalPage() {
 
     return (
         <div className="min-h-screen bg-slate-50 p-4 text-slate-900 md:p-6 dark:bg-[#1C2334] dark:text-white">
-            {!abaFrota && (
-                <section className="mb-5 rounded-2xl border bg-white p-3 shadow-sm md:p-4 dark:bg-[#232B3F]">
-                    {tab === "ao_vivo" || tab === "lista_veiculos" ? (
-                        <LiveVehiclesMap
-                            veiculos={veiculos}
-                            selectedPlaca={selectedPlaca}
-                            loading={loadingVeiculos}
-                            lastUpdate={ultimaAtualizacaoAoVivo}
-                            onSelect={(v) => {
-                                const placa = normalizePlaca(v.placa);
-                                setSelectedPlaca(placa);
-                                setModalPlaca(placa);
-                            }}
-                            height={520}
-                        />
-                    ) : (
-                        <MapRoute pontos={mapaPrincipalPontos} height={520} showSummary={mapaPrincipalPontos.length > 1} />
-                    )}
-
-                    {mapaPrincipalPontos.length === 0 && tab !== "ao_vivo" && tab !== "lista_veiculos" && (
-                        <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-500 dark:bg-[#1C2334] dark:text-[#AEB9CF]">
-                            {mensagemMapaVazio}
-                        </div>
-                    )}
-
-                    <div className="mt-3 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                        <div className="grid flex-1 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-                            <KPI label="Veículos" value={String(kpis.veiculos)} />
-                            <KPI label="Em movimento" value={String(kpis.emMovimento)} />
-                            <KPI label="Ignição ligada" value={String(kpis.ligados)} />
-                            <KPI label="Sem localização" value={String(kpis.semLocalizacao)} />
-                            <KPI label="Vel. alta" value={String(kpis.excessoVelocidade)} />
-                        </div>
-
-                        <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:w-auto lg:flex lg:flex-wrap">
-                            <button
-                                onClick={() => {
-                                    setTab("ao_vivo");
-                                    fetchVeiculos(false, true);
-                                }}
-                                disabled={loadingVeiculos}
-                                className="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-60 sm:w-auto dark:bg-[#3D6A99]"
-                            >
-                                {loadingVeiculos ? "Consultando..." : "Atualizar agora"}
-                            </button>
-
-                            <button
-                                onClick={carregarTudo}
-                                disabled={loadingGeral}
-                                className="inline-flex w-full items-center justify-center rounded-xl border bg-white px-4 py-2 text-sm font-medium disabled:opacity-60 sm:w-auto dark:bg-[#232B3F]"
-                            >
-                                Atualizar tudo
-                            </button>
-                        </div>
-                    </div>
-                </section>
-            )}
-
             {msg && (
                 <div className="mb-5 rounded-xl border bg-white p-3 text-sm text-slate-700 shadow-sm dark:bg-[#232B3F] dark:text-[#D6DCE8]">
                     {msg}
@@ -1603,45 +1570,12 @@ export default function TelemetriaOperacionalPage() {
                 onClose={() => setModalPlaca("")}
             />
 
-            <ConsumoModal
-                open={consumoAberto}
-                veiculos={veiculos}
-                historicoVeicular={historicoVeicularOrdenado}
-                placa={consumoPlaca}
-                setPlaca={setConsumoPlaca}
-                kmPorLitro={consumoKmPorLitro}
-                setKmPorLitro={setConsumoKmPorLitro}
-                precoLitro={consumoPrecoLitro}
-                setPrecoLitro={setConsumoPrecoLitro}
-                periodo={periodoVeicular}
-                setPeriodo={setPeriodoVeicular}
-                inicioCustom={inicioCustom}
-                setInicioCustom={setInicioCustom}
-                fimCustom={fimCustom}
-                setFimCustom={setFimCustom}
-                loading={loadingHistoricoVeicular}
-                onConsultar={() => fetchHistoricoVeicular(periodoVeicular, consumoPlaca || selectedPlaca || undefined)}
-                onClose={() => setConsumoAberto(false)}
-            />
-
             <nav className="mb-5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-                <TabButton active={tab === "ao_vivo"} onClick={() => {
-                    setTab("ao_vivo");
-                    if (veiculos.length === 0) fetchVeiculos(true);
-                }}>
-                    🚗 Veículos ao vivo
-                </TabButton>
-                <TabButton active={tab === "lista_veiculos"} onClick={() => {
-                    setTab("lista_veiculos");
-                    if (veiculos.length === 0) fetchVeiculos(true);
-                }}>
-                    Listar Veículos
+                <TabButton active={tab === "ao_vivo"} onClick={() => setTab("ao_vivo")}>
+                    Ao vivo
                 </TabButton>
                 <TabButton active={tab === "uso_frota"} onClick={() => setTab("uso_frota")}>
                     Uso da Frota
-                </TabButton>
-                <TabButton active={tab === "atendimentos"} onClick={() => setTab("atendimentos")}>
-                    Atendimentos funerários
                 </TabButton>
                 <TabButton active={tab === "motoristas"} onClick={() => setTab("motoristas")}>
                     Motoristas
@@ -1649,152 +1583,27 @@ export default function TelemetriaOperacionalPage() {
                 <TabButton active={tab === "excessos"} onClick={() => setTab("excessos")}>
                     Excessos de velocidade
                 </TabButton>
+                <TabButton active={tab === "atendimentos"} onClick={() => setTab("atendimentos")}>
+                    Atendimentos
+                </TabButton>
                 <TabButton active={tab === "historico_veicular"} onClick={() => {
                     setTab("historico_veicular");
                     if (historicoVeicular.length === 0) fetchHistoricoVeicular();
                 }}>
                     Histórico Veicular
                 </TabButton>
-                <button
-                    type="button"
-                    onClick={() => {
-                        const placaBase = selectedPlaca || veiculosFiltrados[0]?.placa || historicoVeicularOrdenado[0]?.placa || "";
-                        setConsumoPlaca(normalizePlaca(consumoPlaca || placaBase));
-                        setConsumoAberto(true);
-                    }}
-                    className="inline-flex w-full items-center justify-center rounded-xl border bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 sm:w-auto dark:bg-[#232B3F] dark:text-[#D6DCE8] dark:hover:bg-[#1C2334]"
-                >
-                    ⛽ Consumo
-                </button>
             </nav>
 
-            {tab === "lista_veiculos" && (
-                <section className="rounded-2xl border bg-white p-4 shadow-sm dark:bg-[#232B3F]">
-                    <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-                        <div>
-                            <h2 className="text-lg font-semibold">Frota iTrack</h2>
-                            <p className="text-sm text-slate-500 dark:text-[#AEB9CF]">
-                                {veiculosFiltrados.length} de {veiculos.length} veículo(s) • tempo real {LIVE_REFRESH_MS / 1000}s • última atualização: {ultimaAtualizacaoAoVivo ? ultimaAtualizacaoAoVivo.toLocaleTimeString("pt-BR") : "-"}
-                            </p>
-                        </div>
-
-                        <div className="grid w-full gap-2 sm:grid-cols-2 xl:w-auto xl:grid-cols-[260px_190px_auto_auto]">
-                            <input
-                                value={buscaVeiculo}
-                                onChange={(e) => setBuscaVeiculo(e.target.value)}
-                                placeholder="Buscar placa, motorista, local..."
-                                className="w-full rounded-xl border px-3 py-2 text-sm"
-                            />
-
-                            <select
-                                value={filtroStatusVeiculo}
-                                onChange={(e) => setFiltroStatusVeiculo(e.target.value as VeiculoFiltroStatus)}
-                                className="rounded-xl border px-3 py-2 text-sm"
-                            >
-                                <option value="todos">Todos os status</option>
-                                <option value="em_movimento">Em movimento</option>
-                                <option value="ligado_parado">Ligado/parado</option>
-                                <option value="desligado">Desligado</option>
-                                <option value="sem_localizacao">Sem localização</option>
-                                <option value="excesso_velocidade">Velocidade alta</option>
-                            </select>
-
-                            <button
-                                onClick={limparFiltrosVeiculos}
-                                className="inline-flex w-full items-center justify-center rounded-xl border px-4 py-2 text-sm font-medium xl:w-auto"
-                            >
-                                Limpar
-                            </button>
-
-                            <button
-                                onClick={exportarVeiculosCsv}
-                                disabled={veiculosFiltrados.length === 0}
-                                className="inline-flex w-full items-center justify-center rounded-xl border bg-white px-4 py-2 text-sm font-medium disabled:opacity-60 xl:w-auto dark:bg-[#232B3F]"
-                            >
-                                Exportar CSV
-                            </button>
-                        </div>
-                    </div>
-
-                    {veiculos.length === 0 ? (
-                        <EmptyState
-                            title="Nenhum veículo carregado"
-                            text="Clique em Atualizar agora para consultar a iTrack em tempo real."
-                        />
-                    ) : (
-                        veiculosFiltrados.length === 0 ? (
-                            <EmptyState title="Nenhum veículo encontrado" text="Ajuste a busca ou os filtros para visualizar a frota." />
-                        ) : (
-                            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                                {veiculosFiltrados.map((v, idx) => {
-                                    const st = statusVeiculo(v);
-                                    const eventos = veiculoEventos(v);
-
-                                    return (
-                                        <div key={`${v.placa}-${idx}`} className="rounded-2xl border p-4">
-                                            <div className="mb-3 flex items-start justify-between gap-3">
-                                                <div>
-                                                    <div className="text-lg font-bold">{placaComTraco(v.placa)}</div>
-                                                    <div className="text-sm text-slate-600 dark:text-[#AEB9CF]">{veiculoDescricao(v)}</div>
-                                                    <div className="mt-1 text-xs text-slate-500 dark:text-[#AEB9CF]">Cliente: {veiculoCliente(v)}</div>
-                                                </div>
-
-                                                <div className="flex flex-col items-end gap-1">
-                                                    <Badge tone={st.tone}>{st.label}</Badge>
-                                                    {velocidadeAlerta(v.velocidade) && <Badge tone="red">Velocidade alta</Badge>}
-                                                </div>
-                                            </div>
-
-                                            <div className="grid grid-cols-3 gap-2">
-                                                <KPI label="Vel." value={fmtKmH(v.velocidade)} compact />
-                                                <KPI label="Ignição" value={Number(v.ignicao) === 1 ? "Ligada" : "Deslig."} compact />
-                                                <KPI label="GPS" value={String(v.gps ?? "-")} compact />
-                                            </div>
-
-                                            <div className="mt-3 space-y-1 text-xs text-slate-500 dark:text-[#AEB9CF]">
-                                                <div>Rastreador: {veiculoRastreador(v)}</div>
-                                                <div>Motorista: {veiculoMotorista(v)}</div>
-                                                <div>Última posição: {fmtDataHora(veiculoDataPosicao(v))}</div>
-                                                <div>Localização: {v.localizacao || "-"}</div>
-                                                <div>Hodômetro: {v.hodometro != null ? fmtM(v.hodometro) : "-"}</div>
-                                            </div>
-
-                                            {eventos.length > 0 && (
-                                                <div className="mt-3 rounded-xl bg-slate-50 p-2 text-xs text-slate-600 dark:bg-[#1C2334] dark:text-[#AEB9CF]">
-                                                    {eventos.map((ev, i) => (
-                                                        <div key={i}>
-                                                            {ev.idEvento ? `${ev.idEvento} - ` : ""}
-                                                            {ev.descricaoEvento || "Evento"}
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
-
-                                            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                                                <button
-                                                    onClick={() => {
-                                                        setSelectedPlaca(normalizePlaca(v.placa));
-                                                        setTab("historico_veicular");
-                                                    }}
-                                                    className="rounded-xl border px-3 py-2 text-xs font-medium"
-                                                >
-                                                    usar placa
-                                                </button>
-
-                                                <button
-                                                    onClick={() => fetchHistoricoVeicular("1d", v.placa)}
-                                                    disabled={loadingHistoricoVeicular}
-                                                    className="rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-60"
-                                                >
-                                                    histórico hoje
-                                                </button>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        ))}
-                </section>
+            {(tab === "ao_vivo" || tab === "lista_veiculos") && (
+                <PainelAoVivo
+                    veiculos={veiculos}
+                    loading={loadingVeiculos}
+                    lastUpdate={ultimaAtualizacaoAoVivo}
+                    resumo={{ veiculos: kpis.veiculos, emMovimento: kpis.emMovimento, ligados: kpis.ligados, semLocalizacao: kpis.semLocalizacao, velAlta: kpis.excessoVelocidade }}
+                    onAtualizar={() => fetchVeiculos(false, true)}
+                    onDetalhe={(placa) => setModalPlaca(normalizePlaca(placa))}
+                    onExportar={exportarVeiculosCsv}
+                />
             )}
 
             {tab === "atendimentos" && (
@@ -1806,11 +1615,8 @@ export default function TelemetriaOperacionalPage() {
                     ate={resumoAte}
                     onConsultar={(d, a) => fetchResumo(d, a)}
                     onAtualizarItrack={atualizarItrack}
-                    onVerRota={(ids) => {
-                        const id = ids.find((x) => rows.some((r) => r.id === x)) ?? ids[0];
-                        if (id) setSelectedAtendimentoId(id);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
+                    onVerRota={(ids) => setRotaIds(ids)}
+                    info={infoItrack}
                 />
             )}
 
@@ -1927,33 +1733,14 @@ export default function TelemetriaOperacionalPage() {
                                                 consultar iTrack
                                             </button>
 
-                                            {pontos.length > 0 && (
-                                                <button
-                                                    onClick={() => {
-                                                        selecionarAtendimento(row);
-                                                        setTab("atendimentos");
-                                                    }}
-                                                    className="rounded-xl border px-3 py-2 text-xs font-medium"
-                                                >
-                                                    ver rota no mapa
-                                                </button>
-                                            )}
+                                            <button
+                                                onClick={() => setRotaIds([row.id])}
+                                                className="rounded-xl border px-3 py-2 text-xs font-medium"
+                                            >
+                                                ver rota no mapa
+                                            </button>
                                         </div>
 
-                                        {selected && (
-                                            <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_280px]">
-                                                <MapRoute pontos={pontos} height={260} />
-                                                <div className="rounded-xl bg-white p-3 text-xs text-slate-600 dark:bg-[#232B3F] dark:text-[#AEB9CF]">
-                                                    <div className="font-semibold text-slate-800 dark:text-white">Detalhes operacionais</div>
-                                                    <div className="mt-2">Rastreador iTrack: {row.id_rastreador_itrack ?? "-"}</div>
-                                                    <div>Hod. inicial: {row.hodometro_inicial != null ? fmtM(row.hodometro_inicial) : "-"}</div>
-                                                    <div>Hod. final: {row.hodometro_final != null ? fmtM(row.hodometro_final) : "-"}</div>
-                                                    <div>Dist. hodômetro: {row.distancia_hodometro_m != null ? fmtM(row.distancia_hodometro_m) : "-"}</div>
-                                                    <div>Origem: {row.origem_dados ?? row.origem ?? "-"}</div>
-                                                    {row.observacao && <div className="mt-2">Obs.: {row.observacao}</div>}
-                                                </div>
-                                            </div>
-                                        )}
                                     </div>
                                 );
                             })}
@@ -1962,8 +1749,11 @@ export default function TelemetriaOperacionalPage() {
                 </section>
             )}
 
+            {rotaIds ? <ModalRota ids={rotaIds} onFechar={() => setRotaIds(null)} /> : null}
+
             {abaFrota && (
                 <PainelFrota
+                    info={infoItrack}
                     aba={tab as "uso_frota" | "motoristas" | "excessos"}
                     resumo={resumo}
                     loading={loadingResumo}
@@ -2672,7 +2462,7 @@ function pfAtend(k: KmEtapas) {
 
 function BarraEtapas({ km, total, alto = false }: { km: KmEtapas; total: number; alto?: boolean }) {
     return (
-        <div className={`flex w-full overflow-hidden rounded-full bg-[#EDF1F6] dark:bg-[#1C2334] ${alto ? "h-5" : "h-4"}`}>
+        <div className={`flex w-full overflow-hidden rounded-full bg-[#EDF1F6] dark:bg-[#1C2334] ${alto ? "h-5" : "h-3"}`}>
             {(Object.keys(FROTA_CORES) as (keyof KmEtapas)[]).map((k) =>
                 total > 0 && km[k] > 0 ? (
                     <div key={k} className={FROTA_CORES[k]} style={{ width: `${(km[k] / total) * 100}%` }} title={`${FROTA_ROTULO[k]}: ${pfKm(km[k])}`} />
@@ -2710,6 +2500,7 @@ function PeriodoFrota({
     ate,
     loading,
     ultima,
+    info,
     onConsultar,
     onAtualizarItrack,
 }: {
@@ -2717,6 +2508,7 @@ function PeriodoFrota({
     ate: string;
     loading: boolean;
     ultima: string | null;
+    info?: string | null;
     onConsultar: (de: string, ate: string) => void;
     onAtualizarItrack: () => void;
 }) {
@@ -2773,6 +2565,7 @@ function PeriodoFrota({
             <span className="text-[13px] text-slate-500 dark:text-[#AEB9CF]">
                 Última posição recebida da iTrack: {ultima ? pfDataHora(ultima) : "ainda nenhuma"} · busca automática de hora em hora
             </span>
+            {info ? <span className="text-[13px] font-bold text-[#313C55] dark:text-white">{info}</span> : null}
         </div>
     );
 }
@@ -2799,6 +2592,7 @@ function CardsFrota({ r }: { r: ResumoFrota }) {
 
 function PainelFrota({
     aba,
+    info,
     resumo,
     loading,
     erro,
@@ -2808,6 +2602,7 @@ function PainelFrota({
     onAtualizarItrack,
 }: {
     aba: "uso_frota" | "motoristas" | "excessos";
+    info?: string | null;
     resumo: ResumoFrota | null;
     loading: boolean;
     erro: string | null;
@@ -2818,7 +2613,7 @@ function PainelFrota({
 }) {
     return (
         <div className="flex flex-col gap-4">
-            <PeriodoFrota de={de} ate={ate} loading={loading} ultima={resumo?.ultima_posicao ?? null} onConsultar={onConsultar} onAtualizarItrack={onAtualizarItrack} />
+            <PeriodoFrota de={de} ate={ate} loading={loading} ultima={resumo?.ultima_posicao ?? null} info={info} onConsultar={onConsultar} onAtualizarItrack={onAtualizarItrack} />
             {erro ? <div className="rounded-xl border border-[#B42318]/30 bg-[#FDECEA] p-3 text-sm text-[#B42318]">{erro}</div> : null}
             {!resumo ? (
                 <EmptyState title={loading ? "Carregando o painel..." : "Sem dados"} text="Escolha o período para ver o uso da frota." />
@@ -2841,19 +2636,20 @@ function PainelFrota({
 }
 
 function AbaUsoFrota({ r }: { r: ResumoFrota }) {
-    const th = "px-2 py-2.5 text-[12px] font-extrabold uppercase tracking-wide";
-    const td = "px-2 py-3 whitespace-nowrap";
+    const th = "px-2 py-2 text-[11.5px] font-extrabold uppercase tracking-wide";
+    const td = "px-2 py-1.5 whitespace-nowrap";
     return (
         <section className="rounded-2xl border bg-white p-4 shadow-sm dark:bg-[#232B3F]">
             <h2 className="text-lg font-extrabold text-[#313C55] dark:text-white">Uso da Frota</h2>
             <p className="mb-3 text-sm text-slate-500 dark:text-[#AEB9CF]">Km e custo de cada veículo no período, separados entre atendimento e fora de atendimento.</p>
             <div className="overflow-x-auto">
-                <table className="w-full min-w-[1180px] text-sm">
+                <table className="w-full min-w-[1180px] text-[13px]">
                     <thead className="text-left text-slate-500 dark:text-[#AEB9CF]">
                         <tr>
                             <th className={th}>Veículo</th>
                             <th className={`${th} text-right`}>Km total</th>
-                            <th className={`${th} w-[20%]`}>Divisão do km</th>
+                            <th className={`${th} w-[16%]`}>Divisão do km</th>
+                            <th className={`${th} text-right`}>% atend.</th>
                             <th className={`${th} text-right`}>Remoção</th>
                             <th className={`${th} text-right`}>Velório</th>
                             <th className={`${th} text-right`}>Sepult.</th>
@@ -2868,15 +2664,15 @@ function AbaUsoFrota({ r }: { r: ResumoFrota }) {
                     <tbody>
                         {r.veiculos.map((v) => (
                             <tr key={v.placa} className="border-t dark:border-white/10">
-                                <td className="px-2 py-3">
-                                    <div className="font-bold text-[#313C55] dark:text-white">{v.nome}</div>
-                                    <div className="text-xs text-slate-500 dark:text-[#AEB9CF]">{v.placa} · {v.uso === "apoio" ? "Apoio" : "Atendimento"}</div>
+                                <td className="px-2 py-1.5 whitespace-nowrap">
+                                    <span className="font-bold text-[#313C55] dark:text-white">{v.nome}</span>{" "}
+                                    <span className="text-xs text-slate-500 dark:text-[#AEB9CF]">{v.placa}{v.uso === "apoio" ? " · apoio" : ""}</span>
                                 </td>
                                 <td className={`${td} text-right font-extrabold text-[#313C55] dark:text-white`}>{pfKm(v.km_total)}</td>
-                                <td className="px-2 py-3">
+                                <td className="px-2 py-1.5">
                                     <BarraEtapas km={v.km} total={v.km_total} />
-                                    <span className="text-xs text-slate-500 dark:text-[#AEB9CF]">{pfPct(v.km_atendimento, v.km_total)} em atendimento</span>
                                 </td>
+                                <td className={`${td} text-right text-slate-500 dark:text-[#AEB9CF]`}>{pfPct(v.km_atendimento, v.km_total)}</td>
                                 <td className={`${td} text-right`}>{v.km.remocao ? pfKm(v.km.remocao) : "—"}</td>
                                 <td className={`${td} text-right`}>{v.km.para_velorio ? pfKm(v.km.para_velorio) : "—"}</td>
                                 <td className={`${td} text-right`}>{v.km.para_sepultamento ? pfKm(v.km.para_sepultamento) : "—"}</td>
@@ -2904,14 +2700,14 @@ function AbaUsoFrota({ r }: { r: ResumoFrota }) {
 function AbaMotoristas({ r }: { r: ResumoFrota }) {
     const [aberto, setAberto] = useState<FrotaMotorista | null>(null);
     const totalKm = r.motoristas.reduce((s, m) => s + m.km_total, 0);
-    const th = "px-2 py-2.5 text-[12px] font-extrabold uppercase tracking-wide";
-    const td = "px-2 py-3 whitespace-nowrap";
+    const th = "px-2 py-2 text-[11.5px] font-extrabold uppercase tracking-wide";
+    const td = "px-2 py-1.5 whitespace-nowrap";
     return (
         <section className="rounded-2xl border bg-white p-4 shadow-sm dark:bg-[#232B3F]">
             <h2 className="text-lg font-extrabold text-[#313C55] dark:text-white">Motoristas</h2>
             <p className="mb-3 text-sm text-slate-500 dark:text-[#AEB9CF]">Km de cada pessoa pelo cartão do motorista (RFID). Toque em Detalhar para ver os veículos usados.</p>
             <div className="overflow-x-auto">
-                <table className="w-full min-w-[1040px] text-sm">
+                <table className="w-full min-w-[1040px] text-[13px]">
                     <thead className="text-left text-slate-500 dark:text-[#AEB9CF]">
                         <tr>
                             <th className={th}>Motorista</th>
@@ -2932,9 +2728,9 @@ function AbaMotoristas({ r }: { r: ResumoFrota }) {
                             const pf = m.km_total > 0 ? fora / m.km_total : 0;
                             return (
                                 <tr key={m.nome} className="border-t dark:border-white/10">
-                                    <td className="px-2 py-3 font-bold text-[#313C55] dark:text-white">{m.nome}</td>
+                                    <td className="px-2 py-1.5 font-bold text-[#313C55] dark:text-white">{m.nome}</td>
                                     <td className={`${td} text-right font-extrabold text-[#313C55] dark:text-white`}>{pfKm(m.km_total)}</td>
-                                    <td className="px-2 py-3"><BarraEtapas km={m.km} total={m.km_total} /></td>
+                                    <td className="px-2 py-1.5"><BarraEtapas km={m.km} total={m.km_total} /></td>
                                     <td className={`${td} text-right`}>{m.km_atendimento ? pfKm(m.km_atendimento) : "—"}</td>
                                     <td className={`${td} text-right`}>{pfKm(fora)}</td>
                                     <td className={`${td} text-right`}>
@@ -2947,8 +2743,8 @@ function AbaMotoristas({ r }: { r: ResumoFrota }) {
                                     <td className={`${td} text-right`}>
                                         {m.excessos ? <span className="rounded-full bg-[#FDECEA] px-2.5 py-0.5 font-extrabold text-[#B42318]">{m.excessos}</span> : "—"}
                                     </td>
-                                    <td className="px-2 py-2 text-right">
-                                        <button type="button" onClick={() => setAberto(m)} className="inline-flex h-10 items-center justify-center rounded-xl bg-[#E9EFF6] px-4 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white">
+                                    <td className="px-2 py-1 text-right">
+                                        <button type="button" onClick={() => setAberto(m)} className="inline-flex h-9 items-center justify-center rounded-xl bg-[#E9EFF6] px-4 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white">
                                             Detalhar
                                         </button>
                                     </td>
@@ -2963,10 +2759,10 @@ function AbaMotoristas({ r }: { r: ResumoFrota }) {
                 <h3 className="text-base font-extrabold text-[#313C55] dark:text-white">Participação no km rodado</h3>
                 <p className="text-[13px] text-slate-500 dark:text-[#AEB9CF]">Parte de cada motorista no km total do período ({pfKm(totalKm)}).</p>
                 {r.motoristas.map((m) => (
-                    <div key={m.nome} className="grid grid-cols-[140px_minmax(0,1fr)_120px] items-center gap-3 sm:grid-cols-[190px_minmax(0,1fr)_150px]">
+                    <div key={m.nome} className="grid grid-cols-[140px_minmax(0,1fr)_120px] items-center gap-3 py-0.5 sm:grid-cols-[190px_minmax(0,1fr)_150px]">
                         <span className="text-[13px] font-bold text-[#313C55] dark:text-white">{m.nome}</span>
-                        <div className="h-5 overflow-hidden rounded-md bg-[#F6F8FB] dark:bg-[#1C2334]">
-                            <div className="h-5 rounded-md bg-[#3D6A99]" style={{ width: `${totalKm > 0 ? (m.km_total / totalKm) * 100 : 0}%` }} />
+                        <div className="h-4 overflow-hidden rounded-md bg-[#F6F8FB] dark:bg-[#1C2334]">
+                            <div className="h-4 rounded-md bg-[#3D6A99]" style={{ width: `${totalKm > 0 ? (m.km_total / totalKm) * 100 : 0}%` }} />
                         </div>
                         <span className="whitespace-nowrap text-[13px] text-slate-500 dark:text-[#AEB9CF]">
                             <b className="text-[#313C55] dark:text-white">{totalKm > 0 ? `${((m.km_total / totalKm) * 100).toFixed(1).replace(".", ",")}%` : "—"}</b> · {pfKm(m.km_total)}
@@ -3153,6 +2949,7 @@ function AbaExcessos({ r }: { r: ResumoFrota }) {
 }
 
 function ResumoAtendimentosFrota({
+    info,
     resumo,
     loading,
     erro,
@@ -3170,6 +2967,7 @@ function ResumoAtendimentosFrota({
     onConsultar: (de: string, ate: string) => void;
     onAtualizarItrack: () => void;
     onVerRota: (ids: number[]) => void;
+    info?: string | null;
 }) {
     const lista = resumo?.atendimentos ?? [];
     const kmTotal = lista.reduce((s, a) => s + a.km_total, 0);
@@ -3178,7 +2976,7 @@ function ResumoAtendimentosFrota({
 
     return (
         <div className="mb-5 flex flex-col gap-4">
-            <PeriodoFrota de={de} ate={ate} loading={loading} ultima={resumo?.ultima_posicao ?? null} onConsultar={onConsultar} onAtualizarItrack={onAtualizarItrack} />
+            <PeriodoFrota de={de} ate={ate} loading={loading} ultima={resumo?.ultima_posicao ?? null} info={info} onConsultar={onConsultar} onAtualizarItrack={onAtualizarItrack} />
             {erro ? <div className="rounded-xl border border-[#B42318]/30 bg-[#FDECEA] p-3 text-sm text-[#B42318]">{erro}</div> : null}
             <section className="rounded-2xl border bg-white p-4 shadow-sm dark:bg-[#232B3F]">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -3249,5 +3047,297 @@ function ResumoAtendimentosFrota({
                 )}
             </section>
         </div>
+    );
+}
+
+/* =======================================================================
+   01/12/2026: Ao vivo (lista compacta + mapa menor, escolha do que aparece no mapa)
+   e rota da etapa em modal (posições do rastreador, sem GPS inválido).
+   ======================================================================= */
+
+function PainelAoVivo({
+    veiculos,
+    loading,
+    lastUpdate,
+    resumo,
+    onAtualizar,
+    onDetalhe,
+    onExportar,
+}: {
+    veiculos: ItrackVeiculo[];
+    loading: boolean;
+    lastUpdate: Date | null;
+    resumo: { veiculos: number; emMovimento: number; ligados: number; semLocalizacao: number; velAlta: number };
+    onAtualizar: () => void;
+    onDetalhe: (placa: string) => void;
+    onExportar: () => void;
+}) {
+    const [busca, setBusca] = useState("");
+    const [filtro, setFiltro] = useState<"todos" | "ligados" | "desligados">("todos");
+    const [ocultos, setOcultos] = useState<Set<string>>(() => new Set());
+
+    const ordem = (v: ItrackVeiculo) => {
+        const st = statusVeiculo(v).label;
+        return st === "Em movimento" ? 0 : st === "Ligado/parado" ? 1 : 2;
+    };
+    const lista = useMemo(() => {
+        const q = busca.trim().toLowerCase();
+        return veiculos
+            .filter((v) => {
+                const ligado = Number(v.ignicao) === 1;
+                if (filtro === "ligados" && !ligado) return false;
+                if (filtro === "desligados" && ligado) return false;
+                if (!q) return true;
+                return [v.placa, placaComTraco(v.placa), veiculoDescricao(v), veiculoMotorista(v), v.localizacao].join(" ").toLowerCase().includes(q);
+            })
+            .sort((a, b) => ordem(a) - ordem(b) || veiculoDescricao(a).localeCompare(veiculoDescricao(b), "pt-BR"));
+    }, [veiculos, busca, filtro]);
+
+    const noMapa = useMemo(() => veiculos.filter((v) => !ocultos.has(normalizePlaca(v.placa))), [veiculos, ocultos]);
+    const fitKey = useMemo(() => Array.from(ocultos).sort().join(","), [ocultos]);
+
+    const alternar = (placa: string) =>
+        setOcultos((s) => {
+            const n = new Set(s);
+            if (n.has(placa)) n.delete(placa);
+            else n.add(placa);
+            return n;
+        });
+    const mostrar = (modo: "todos" | "ligados" | "nenhum") =>
+        setOcultos(
+            new Set(
+                modo === "todos" ? [] : veiculos.filter((v) => modo === "nenhum" || Number(v.ignicao) !== 1).map((v) => normalizePlaca(v.placa))
+            )
+        );
+
+    const chip = (on: boolean) =>
+        `inline-flex h-9 items-center justify-center rounded-full px-3.5 text-[13px] font-bold ${on ? "bg-[#313C55] text-white dark:bg-[#3D6A99]" : "border bg-white text-[#313C55] dark:bg-[#1C2334] dark:text-[#D6DCE8]"}`;
+
+    return (
+        <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-5">
+                    <KPI label="Veículos" value={String(resumo.veiculos)} />
+                    <KPI label="Em movimento" value={String(resumo.emMovimento)} />
+                    <KPI label="Ignição ligada" value={String(resumo.ligados)} />
+                    <KPI label="Sem localização" value={String(resumo.semLocalizacao)} />
+                    <KPI label={`Acima de ${LIMITE_VELOCIDADE_ALERTA} km/h`} value={String(resumo.velAlta)} />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        onClick={onAtualizar}
+                        disabled={loading}
+                        className="inline-flex h-11 items-center justify-center rounded-xl bg-[#313C55] px-4 text-sm font-bold text-white disabled:opacity-60 dark:bg-[#F2CB3F] dark:text-[#313C55]"
+                    >
+                        {loading ? "Consultando..." : "Atualizar agora"}
+                    </button>
+                    <button type="button" onClick={onExportar} disabled={!veiculos.length} className="inline-flex h-11 items-center justify-center rounded-xl border bg-white px-4 text-sm font-bold disabled:opacity-60 dark:bg-[#232B3F]">
+                        Exportar CSV
+                    </button>
+                </div>
+            </div>
+
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+                <section className="flex min-w-0 flex-col gap-3 rounded-2xl border bg-white p-4 shadow-sm dark:bg-[#232B3F]">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <input
+                            value={busca}
+                            onChange={(e) => setBusca(e.target.value)}
+                            placeholder="Buscar veículo, placa, motorista..."
+                            className="h-10 min-w-[200px] flex-1 rounded-xl border-0 bg-[#F1F4F8] px-3 text-[15px] dark:bg-[#1C2334]"
+                        />
+                        <button type="button" className={chip(filtro === "todos")} onClick={() => setFiltro("todos")}>Todos</button>
+                        <button type="button" className={chip(filtro === "ligados")} onClick={() => setFiltro("ligados")}>Ligados</button>
+                        <button type="button" className={chip(filtro === "desligados")} onClick={() => setFiltro("desligados")}>Desligados</button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] text-slate-500 dark:text-[#AEB9CF]">
+                        <span>No mapa:</span>
+                        <button type="button" className="font-bold text-[#3D6A99] underline dark:text-[#A9BED6]" onClick={() => mostrar("todos")}>todos</button>
+                        <button type="button" className="font-bold text-[#3D6A99] underline dark:text-[#A9BED6]" onClick={() => mostrar("ligados")}>só os ligados</button>
+                        <button type="button" className="font-bold text-[#3D6A99] underline dark:text-[#A9BED6]" onClick={() => mostrar("nenhum")}>nenhum</button>
+                        <span className="ml-auto">Atualizado {lastUpdate ? lastUpdate.toLocaleTimeString("pt-BR") : "-"}</span>
+                    </div>
+                    {veiculos.length === 0 ? (
+                        <EmptyState title={loading ? "Consultando a iTrack..." : "Nenhum veículo carregado"} text="Clique em Atualizar agora para consultar a iTrack." />
+                    ) : (
+                        <div className="divide-y rounded-xl border dark:divide-white/10 dark:border-white/10">
+                            {lista.map((v) => {
+                                const placa = normalizePlaca(v.placa);
+                                const st = statusVeiculo(v);
+                                const cor = st.tone === "emerald" ? "bg-[#6E9A12]" : st.tone === "amber" ? "bg-[#F2CB3F]" : "bg-[#B9C3D1]";
+                                const alta = velocidadeAlerta(v.velocidade);
+                                return (
+                                    <div key={placa} className="flex items-center gap-3 px-3 py-2">
+                                        <input
+                                            type="checkbox"
+                                            className="size-5 shrink-0"
+                                            checked={!ocultos.has(placa)}
+                                            onChange={() => alternar(placa)}
+                                            aria-label={`Mostrar ${veiculoDescricao(v)} no mapa`}
+                                        />
+                                        <span className={`size-2.5 shrink-0 rounded-full ${cor}`} aria-hidden="true" />
+                                        <div className="min-w-0 flex-1">
+                                            <div className="truncate text-[14px] font-bold text-[#313C55] dark:text-white">{veiculoDescricao(v)}</div>
+                                            <div className="truncate text-[12px] text-slate-500 dark:text-[#AEB9CF]">
+                                                {placaComTraco(v.placa)} · {st.label}
+                                                {Number(v.ignicao) === 1 && veiculoMotorista(v) !== "-" ? ` · ${veiculoMotorista(v)}` : ""}
+                                            </div>
+                                        </div>
+                                        <span className={`shrink-0 text-[13px] font-bold ${alta ? "text-[#B42318]" : "text-slate-600 dark:text-[#D6DCE8]"}`}>{fmtKmH(v.velocidade)}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => onDetalhe(v.placa)}
+                                            className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl bg-[#E9EFF6] px-3 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white"
+                                        >
+                                            Detalhes
+                                        </button>
+                                    </div>
+                                );
+                            })}
+                            {lista.length === 0 ? <div className="px-3 py-4 text-center text-sm text-slate-500">Nenhum veículo neste filtro.</div> : null}
+                        </div>
+                    )}
+                </section>
+                <section className="min-w-0 rounded-2xl border bg-white p-3 shadow-sm dark:bg-[#232B3F]">
+                    <LiveVehiclesMap
+                        veiculos={noMapa}
+                        loading={loading}
+                        lastUpdate={lastUpdate}
+                        fitKey={fitKey}
+                        onSelect={(v) => onDetalhe(v.placa)}
+                        height={440}
+                    />
+                </section>
+            </div>
+        </div>
+    );
+}
+
+type RotaEtapa = {
+    id: number; sepultamento_id: number; tipo: string; falecido: string; agente: string; veiculo: string; placa: string | null;
+    inicio: string | null; fim: string | null; km: number | null; vmax: number | null; origem: "rastreador" | "gravado" | "sem_dados";
+    pontos: { lat: number; lng: number; t: number | null; v: number | null }[];
+};
+
+function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
+    const [dados, setDados] = useState<RotaEtapa[] | null>(null);
+    const [erro, setErro] = useState<string | null>(null);
+    const [sel, setSel] = useState(0);
+
+    useEffect(() => {
+        let vivo = true;
+        (async () => {
+            try {
+                const r = await fetch(`${TELEMETRIA_01_URL}?action=rota&ids=${ids.join(",")}&_t=${Date.now()}`, { credentials: "include", cache: "no-store" });
+                if (r.status === 401) {
+                    window.location.href = "/login";
+                    return;
+                }
+                const j = await r.json().catch(() => null);
+                if (!j || j.erro) throw new Error(j?.msg || `Falha ao carregar a rota (HTTP ${r.status}).`);
+                if (!vivo) return;
+                const lista = (j.dados || []) as RotaEtapa[];
+                setDados(lista);
+                const primeira = lista.findIndex((e) => e.pontos.length > 1);
+                setSel(primeira >= 0 ? primeira : 0);
+            } catch (e: any) {
+                if (vivo) setErro(e?.message || "Falha ao carregar a rota.");
+            }
+        })();
+        return () => {
+            vivo = false;
+        };
+    }, [ids]);
+
+    useEffect(() => {
+        const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onFechar(); };
+        window.addEventListener("keydown", esc);
+        const corpo = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = corpo; };
+    }, [onFechar]);
+
+    if (typeof document === "undefined") return null;
+    const e = dados ? dados[sel] : null;
+    const origem = e?.origem === "rastreador" ? "trajeto do rastreador" : e?.origem === "gravado" ? "pontos gravados pelo app" : "sem trajeto";
+
+    return createPortal(
+        <div data-pai-overlay className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 lg:items-center lg:p-4" onClick={onFechar}>
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Rota do atendimento"
+                onClick={(ev) => ev.stopPropagation()}
+                className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white lg:max-w-[1000px] lg:rounded-2xl dark:bg-[#232B3F]"
+            >
+                <div className="flex items-center justify-between gap-3 border-b px-5 py-4 dark:border-white/10">
+                    <div className="min-w-0">
+                        <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Rota do atendimento</div>
+                        <div className="truncate text-xl font-extrabold text-[#313C55] dark:text-white">
+                            {e ? `#${e.sepultamento_id} · ${e.falecido || "Sem nome"}` : "Carregando..."}
+                        </div>
+                    </div>
+                    <button type="button" aria-label="Fechar" onClick={onFechar} className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#F1F4F8] text-lg font-bold text-[#313C55] dark:bg-[#1C2334] dark:text-white">
+                        ×
+                    </button>
+                </div>
+                <div className="flex flex-col gap-3 overflow-y-auto p-5">
+                    {erro ? <div className="rounded-xl bg-[#FDECEA] p-3 text-sm font-bold text-[#B42318]">{erro}</div> : null}
+                    {dados && dados.length > 1 ? (
+                        <div className="flex flex-wrap gap-2">
+                            {dados.map((x, i) => (
+                                <button
+                                    key={x.id}
+                                    type="button"
+                                    onClick={() => setSel(i)}
+                                    className={`inline-flex h-10 items-center justify-center rounded-xl px-4 text-[13px] font-bold ${i === sel ? "bg-[#313C55] text-white dark:bg-[#3D6A99]" : "border bg-white text-[#313C55] dark:bg-[#1C2334] dark:text-[#D6DCE8]"}`}
+                                >
+                                    {tipoLabel(x.tipo)} · {x.km != null ? pfKm(x.km) : "—"}
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+                    {e ? (
+                        <>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
+                                    <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Etapa</div>
+                                    <div className="font-extrabold text-[#313C55] dark:text-white">{tipoLabel(e.tipo)}</div>
+                                </div>
+                                <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
+                                    <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Veículo</div>
+                                    <div className="truncate font-extrabold text-[#313C55] dark:text-white">{e.veiculo}{e.placa ? ` · ${e.placa}` : ""}</div>
+                                </div>
+                                <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
+                                    <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Km rodado</div>
+                                    <div className="font-extrabold text-[#313C55] dark:text-white">{e.km != null ? pfKm(e.km) : "—"}{e.vmax ? ` · até ${e.vmax} km/h` : ""}</div>
+                                </div>
+                                <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
+                                    <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Horário</div>
+                                    <div className="font-extrabold text-[#313C55] dark:text-white">{pfDataHora(e.inicio)} → {e.fim ? String(e.fim).slice(11, 16) : "—"}</div>
+                                </div>
+                            </div>
+                            {e.pontos.length > 1 ? (
+                                <MapRoute pontos={e.pontos.map((p) => ({ lat: p.lat, lng: p.lng, t: p.t ?? undefined, v: p.v ?? undefined }))} height={440} smoothRoute={false} showSummary={false} />
+                            ) : (
+                                <EmptyState title="Sem trajeto para esta etapa" text={e.placa ? "O rastreador não mandou posições válidas no horário da etapa." : "Etapa feita com veículo sem rastreador."} />
+                            )}
+                            <span className="text-[12.5px] text-slate-500 dark:text-[#AEB9CF]">
+                                {e.pontos.length} pontos · {origem} · agente {e.agente || "—"}. Pontos sem GPS válido e saltos impossíveis ficam fora.
+                            </span>
+                        </>
+                    ) : !erro ? (
+                        <EmptyState title="Carregando a rota..." text="Buscando as posições do rastreador." />
+                    ) : null}
+                </div>
+                <div className="flex justify-end gap-2 border-t bg-[#F6F8FB] px-5 py-3 dark:border-white/10 dark:bg-[#1C2334]">
+                    <button type="button" onClick={onFechar} className="inline-flex h-11 items-center justify-center rounded-xl bg-[#313C55] px-5 text-sm font-bold text-white dark:bg-[#F2CB3F] dark:text-[#313C55]">
+                        Fechar
+                    </button>
+                </div>
+            </div>
+        </div>,
+        document.body
     );
 }

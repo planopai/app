@@ -267,7 +267,7 @@ export type Conta = {
     ativo: boolean;
 };
 export type Area = { id: number; nome: string; ativo: boolean; linhas: { id: number; nome: string; ativo: boolean }[] };
-export type Veiculo = { id: number; marca: string | null; modelo: string; ano: number | null; placa: string; renavam: string | null; uso: string | null; ativo: boolean; apelido: string; incompleto: boolean };
+export type Veiculo = { id: number; marca: string | null; modelo: string; ano: number | null; placa: string; renavam: string | null; uso: string | null; ativo: boolean; apelido: string; incompleto: boolean; combustivel?: string | null; rastreador?: boolean; km_litro_ref?: number | null };
 export type Forma = { id: number; codigo: string; nome: string; exige_comprovante: boolean; ativo: boolean };
 export type Pessoa = {
     id: number;

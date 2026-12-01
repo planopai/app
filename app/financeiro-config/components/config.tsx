@@ -79,7 +79,8 @@ const TIPOS_CONTA: [Conta['tipo'], string][] = [
     ['LINK', 'Link de pagamento'],
     ['BONIFICACAO', 'Bonificação'],
 ];
-const USO: Record<string, string> = { FUNERARIO: 'Funerário', AMBULANCIA: 'Ambulância', APOIO: 'Apoio', COBRANCA: 'Cobrança' };
+const USO: Record<string, string> = { FUNERARIO: 'Funerário', AMBULANCIA: 'Ambulância', APOIO: 'Apoio', COBRANCA: 'Cobrança', DIRETORIA: 'Diretoria' };
+const COMBUSTIVEL: Record<string, string> = { gasolina: 'Gasolina', etanol: 'Etanol', flex: 'Flex (gasolina ou etanol)', diesel: 'Diesel' }; // 01/12/2026: abastecimento
 
 type Salvar = (acao: string, corpo: Record<string, unknown>) => Promise<boolean>;
 
@@ -727,9 +728,9 @@ function AbaVeiculos({ cad, salvar }: { cad: Cadastros; salvar: Salvar }) {
                 <Formulario
                     titulo={form.id ? `Alterar ${form.apelido}` : 'Novo veículo'}
                     largura="max-w-3xl"
-                    inicial={{ marca: form.marca ?? '', modelo: form.modelo ?? '', ano: form.ano ? String(form.ano) : '', placa: form.placa ?? '', renavam: form.renavam ?? '', uso: form.uso ?? '', ativo: form.ativo ?? true }}
+                    inicial={{ marca: form.marca ?? '', modelo: form.modelo ?? '', ano: form.ano ? String(form.ano) : '', placa: form.placa ?? '', renavam: form.renavam ?? '', uso: form.uso ?? '', ativo: form.ativo ?? true, combustivel: form.combustivel ?? '', rastreador: form.rastreador ?? true, km_litro_ref: form.km_litro_ref ? String(form.km_litro_ref).replace('.', ',') : '' }}
                     onFechar={() => setForm(null)}
-                    onSalvar={(v) => salvar('veiculo', { id: form.id, ...v, uso: v.uso || null })}
+                    onSalvar={(v) => salvar('veiculo', { id: form.id, ...v, uso: v.uso || null, combustivel: v.combustivel || null, km_litro_ref: v.km_litro_ref ? v.km_litro_ref.replace(',', '.') : null })}
                 >
                     {(v, set) => (
                         <>
@@ -765,6 +766,22 @@ function AbaVeiculos({ cad, salvar }: { cad: Cadastros; salvar: Salvar }) {
                                     <input className={CAMPO} value={apelido(v.modelo, v.placa)} disabled />
                                 </Campo>
                             </div>
+                            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+                                <Campo r="Combustível">
+                                    <select className={CAMPO} value={v.combustivel} onChange={(e) => set({ combustivel: e.target.value })}>
+                                        <option value="">A definir</option>
+                                        {Object.entries(COMBUSTIVEL).map(([k, r]) => (
+                                            <option key={k} value={k}>
+                                                {r}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </Campo>
+                                <Campo r="Consumo de referência (km/l)">
+                                    <input className={CAMPO} inputMode="decimal" value={v.km_litro_ref} onChange={(e) => set({ km_litro_ref: e.target.value.replace(/[^0-9,]/g, '').slice(0, 5) })} placeholder="9,5" />
+                                </Campo>
+                            </div>
+                            <Marcar on={v.rastreador} onClick={() => set({ rastreador: !v.rastreador })} rotulo="Tem rastreador (o abastecimento pede o km do painel)" />
                             {form.id ? <Marcar on={!v.ativo} onClick={() => set({ ativo: !v.ativo })} rotulo="Fora de uso (vendido, baixado)" /> : null}
                         </>
                     )}
