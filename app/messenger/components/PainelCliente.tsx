@@ -25,7 +25,7 @@ type Painel = {
     autorizacao?: { autorizado: boolean; motivos: string[] } | null;
     beneficiarios?: { nome: string; tipo: string; grau?: string; idade?: number | null }[];
     copia?: { situacao: string; plano: string; plano_curto: string; cobertura: string; tags: Tag[]; aditivo_permite: boolean | null; atualizado_em: string } | null;
-    financeiro?: { em_atraso: boolean; total_vencido: number; abertas: Parcela[]; vencidas_ids: number[]; total_lote: number; quantidade_lote: number; pagas: Parcela[]; proxima: Parcela | null; ultima_paga: Parcela | null; pago_ano: number; pagas_ano: number };
+    financeiro?: { em_atraso: boolean; total_vencido: number; abertas: Parcela[]; vencidas_ids: number[]; total_lote: number; quantidade_lote: number; pagas: Parcela[]; proxima: Parcela | null; ultima_paga: Parcela | null; pago_ano: number; pagas_ano: number; conferir?: Parcela[]; total_conferir?: number };
     notas?: { id: number; numero: string; data: string; valor: number }[];
     cobrancas?: { tipo: string; valor: number; situacao: string; por: string | null; criado_em: string; pago_em: string | null }[];
 };
@@ -241,6 +241,18 @@ export default function PainelCliente({ conversa, coluna = false, onFechar, onIn
                                 })}
                                 {!f.abertas.length && <p className="py-2 text-[14.5px] text-[#4C9A2A]">Nenhuma mensalidade em aberto.</p>}
                                 {!verTodas && f.abertas.length > visiveis.length && <button type="button" onClick={() => setVerTodas(true)} className="w-full py-2 text-center text-[14px] font-extrabold text-[#3D6A99] dark:text-[#A9BED6]">Ver mais {f.abertas.length - visiveis.length} parcelas ▾</button>}
+                                {(f.conferir || []).length > 0 && (
+                                    <div className="mt-2 rounded-xl bg-[#FFF4DB] px-3 py-2 text-[#7A4E00] dark:bg-[#F5B83D]/15 dark:text-[#F7D58A]">
+                                        <div className="text-[13.5px] font-extrabold">Parcelas antigas para conferir · {f.conferir!.length} · {reais(f.total_conferir || 0)}</div>
+                                        <p className="mb-1 text-[12.5px]">Estão em aberto na Unymos, mas são de antes da última mensalidade paga. Não entram no link, no Pix nem nos lembretes. Confira se já foram pagas antes de cobrar.</p>
+                                        {f.conferir!.map((p) => (
+                                            <div key={p.id} className="flex items-center gap-2 border-t border-[#F3E2B8] py-1.5 text-[13.5px] dark:border-white/10">
+                                                <span className="min-w-0 flex-1"><b>Parcela {numParcela(p)}</b> · {mesAno(p.vencimento)} <span className="text-[12px] opacity-80">(conta {p.id})</span></span>
+                                                <b>{reais(p.valor)}</b>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                             </>)
                         )}
                         {(dados.beneficiarios || []).length > 0 && (

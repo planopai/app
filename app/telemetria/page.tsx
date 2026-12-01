@@ -2277,6 +2277,7 @@ type FrotaEtapa = {
 type FrotaEtapaItem = {
     id: number; tipo: string; inicio: string; fim: string | null; km: number; duracao_seg: number; mov_seg: number; parado_seg: number | null;
     vmax: number | null; veiculo: string; placa: string | null; motorista: string | null; agente: string; sem_rastreador: boolean; custo: number;
+    motivo?: string | null;
 };
 type FrotaAtendimento = {
     sepultamento_id: number; falecido: string; inicio: string; fim?: string | null; etapas: Partial<Record<FrotaEtapaKey, FrotaEtapa>>;
@@ -2976,7 +2977,7 @@ function ResumoAtendimentosFrota({
                                             </div>
                                         </button>
                                         <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 xl:w-[560px]">
-                                            <div><div className={rot}>Distância</div><div className="font-extrabold text-[#313C55] dark:text-white">{semRastreio ? "sem rastreador" : pfKm(a.km_total)}</div></div>
+                                            <div><div className={rot}>Distância</div><div className="font-extrabold text-[#313C55] dark:text-white">{semRastreio ? <span title={etapas[0]?.motivo || ""}>não identificado</span> : pfKm(a.km_total)}</div></div>
                                             <div><div className={rot}>Duração</div><div className="font-bold">{pfDur(a.duracao_seg)}</div></div>
                                             <div><div className={rot}>Em movimento</div><div className="font-bold">{semRastreio ? "—" : pfDur(a.mov_seg)}</div></div>
                                             <div><div className={rot}>Parado</div><div className="font-bold">{semRastreio ? "—" : pfDur(a.parado_seg)}</div></div>
@@ -3008,7 +3009,7 @@ function ResumoAtendimentosFrota({
                                                             <td className="px-2 py-2">{e.veiculo}{e.placa ? ` · ${e.placa}` : ""}</td>
                                                             <td className="px-2 py-2">{[e.motorista, e.agente].filter(Boolean).join(" / ") || "—"}</td>
                                                             <td className="whitespace-nowrap px-2 py-2">{pfDataHora(e.inicio)} → {e.fim ? String(e.fim).slice(11, 16) : "—"}</td>
-                                                            <td className="whitespace-nowrap px-2 py-2 text-right font-extrabold text-[#313C55] dark:text-white">{e.sem_rastreador ? "sem rastreador" : `${e.km.toLocaleString("pt-BR")} km`}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2 text-right font-extrabold text-[#313C55] dark:text-white">{e.sem_rastreador ? <span className="text-xs font-bold text-[#B42318]">{e.motivo || "sem rastreador"}</span> : `${e.km.toLocaleString("pt-BR")} km`}</td>
                                                             <td className="whitespace-nowrap px-2 py-2 text-right">{pfDur(e.duracao_seg)}</td>
                                                             <td className="whitespace-nowrap px-2 py-2 text-right">{e.parado_seg == null ? "—" : pfDur(e.mov_seg)}</td>
                                                             <td className="whitespace-nowrap px-2 py-2 text-right">{e.parado_seg == null ? "—" : pfDur(e.parado_seg)}</td>
@@ -3205,6 +3206,7 @@ type RotaEtapa = {
     id: number; sepultamento_id: number; tipo: string; falecido: string; agente: string; veiculo: string; placa: string | null;
     inicio: string | null; fim: string | null; km: number | null; vmax: number | null; origem: "rastreador" | "gravado" | "sem_dados";
     pontos: { lat: number; lng: number; t: number | null; v: number | null }[];
+    motorista?: string | null; vmed?: number | null; mov_seg?: number; motivo?: string | null;
 };
 
 function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
@@ -3246,30 +3248,35 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
     }, [onFechar]);
 
     // 01/12/2026: o mapa ocupa a altura que sobra na tela, sem barra de rolagem no modal
-    const [alturaMapa, setAlturaMapa] = useState(480);
+    // 01/12/2026: modal na altura da tela, por cima do aplicativo; o mapa ocupa todo o espaço que sobra
+    const [alturaMapa, setAlturaMapa] = useState(0);
+    const caixaMapaRef = useRef<HTMLDivElement | null>(null);
     useEffect(() => {
-        const medir = () => setAlturaMapa(Math.max(260, Math.min(720, window.innerHeight - (dados && dados.length > 1 ? 390 : 330))));
+        const el = caixaMapaRef.current;
+        if (!el) return;
+        const medir = () => setAlturaMapa(Math.max(240, Math.floor(el.clientHeight)));
         medir();
-        window.addEventListener("resize", medir);
-        return () => window.removeEventListener("resize", medir);
-    }, [dados]);
+        const ro = new ResizeObserver(medir);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [dados, sel]);
 
     if (typeof document === "undefined") return null;
     const e = dados ? dados[sel] : null;
     const origem = e?.origem === "rastreador" ? "trajeto do rastreador" : e?.origem === "gravado" ? "pontos gravados pelo app" : "sem trajeto";
 
     return createPortal(
-        <div data-pai-overlay className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 lg:items-center lg:p-4" onClick={onFechar}>
+        <div data-pai-overlay className="fixed inset-0 z-[9998] flex items-end justify-center bg-black/50 lg:items-center lg:p-3" onClick={onFechar}>
             <div
                 role="dialog"
                 aria-modal="true"
                 aria-label="Rota do atendimento"
                 onClick={(ev) => ev.stopPropagation()}
-                className="flex max-h-[96dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white lg:max-w-[1280px] lg:rounded-2xl dark:bg-[#232B3F]"
+                className="flex h-[96dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white lg:max-w-[1400px] lg:rounded-2xl dark:bg-[#232B3F]"
             >
                 <div className="flex items-center justify-between gap-3 border-b px-5 py-4 dark:border-white/10">
                     <div className="min-w-0">
-                        <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Rota do atendimento</div>
+                        <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Rota do atendimento{e ? ` · ${tipoLabel(e.tipo)}` : ""}</div>
                         <div className="truncate text-xl font-extrabold text-[#313C55] dark:text-white">
                             {e ? `#${e.sepultamento_id} · ${e.falecido || "Sem nome"}` : "Carregando..."}
                         </div>
@@ -3278,7 +3285,7 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
                         ×
                     </button>
                 </div>
-                <div className="flex flex-col gap-3 overflow-hidden p-5">
+                <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-5">
                     {erro ? <div className="rounded-xl bg-[#FDECEA] p-3 text-sm font-bold text-[#B42318]">{erro}</div> : null}
                     {dados && dados.length > 1 ? (
                         <div className="flex flex-wrap gap-2">
@@ -3298,8 +3305,8 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
                         <>
                             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                                 <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
-                                    <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Etapa</div>
-                                    <div className="font-extrabold text-[#313C55] dark:text-white">{tipoLabel(e.tipo)}</div>
+                                    <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Motorista</div>
+                                    <div className="truncate font-extrabold text-[#313C55] dark:text-white">{e.motorista || (e.placa ? "Sem cartão" : "—")}</div>
                                 </div>
                                 <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
                                     <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Veículo</div>
@@ -3307,20 +3314,25 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
                                 </div>
                                 <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
                                     <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Km rodado</div>
-                                    <div className="font-extrabold text-[#313C55] dark:text-white">{e.km != null ? pfKm(e.km) : "—"}{e.vmax ? ` · até ${e.vmax} km/h` : ""}</div>
+                                    <div className="font-extrabold text-[#313C55] dark:text-white">{e.km != null ? pfKm(e.km) : "—"}</div>
+                                    <div className="text-[12.5px] font-bold text-slate-500 dark:text-[#AEB9CF]">
+                                        {e.vmed ? `média ${e.vmed} km/h` : "média —"}{e.vmax ? ` · máx. ${e.vmax} km/h` : ""}
+                                    </div>
                                 </div>
                                 <div className="rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
                                     <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Horário</div>
                                     <div className="font-extrabold text-[#313C55] dark:text-white">{pfDataHora(e.inicio)} → {e.fim ? String(e.fim).slice(11, 16) : "—"}</div>
                                 </div>
                             </div>
-                            {e.pontos.length > 1 ? (
-                                <MapRoute pontos={e.pontos.map((p) => ({ lat: p.lat, lng: p.lng, t: p.t ?? undefined, v: p.v ?? undefined }))} height={alturaMapa} smoothRoute={false} showSummary={false} />
-                            ) : (
-                                <EmptyState title="Sem trajeto para esta etapa" text={e.placa ? "O rastreador não mandou posições válidas no horário da etapa." : "Etapa feita com veículo sem rastreador."} />
-                            )}
+                            <div ref={caixaMapaRef} className="min-h-0 flex-1">
+                                {e.pontos.length > 1 ? (
+                                    alturaMapa > 0 && <MapRoute key={e.id} pontos={e.pontos.map((p) => ({ lat: p.lat, lng: p.lng, t: p.t ?? undefined, v: p.v ?? undefined }))} height={alturaMapa} smoothRoute={false} showSummary={false} />
+                                ) : (
+                                    <EmptyState title="Sem trajeto para esta etapa" text={e.placa ? "O rastreador não mandou posições válidas no horário da etapa." : `Veículo não identificado: ${e.motivo || "sem rastreador"}.`} />
+                                )}
+                            </div>
                             <span className="text-[12.5px] text-slate-500 dark:text-[#AEB9CF]">
-                                {e.pontos.length} pontos · {origem} · agente {e.agente || "—"}. Pontos sem GPS válido e saltos impossíveis ficam fora.
+                                {e.pontos.length} pontos · {origem} · agente {e.agente || "—"}. Média = km ÷ tempo em movimento. Pontos sem GPS válido e saltos impossíveis ficam fora.
                             </span>
                         </>
                     ) : !erro ? (
