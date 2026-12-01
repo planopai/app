@@ -12,6 +12,9 @@ import Modal from "./Modal";
 import { Registro } from "./types";
 
 const TELEMETRIA_URL = "https://api.planoassistencialintegrado.com.br/telemetria.php";
+// 01/12/2026: a lista de veículos vem do cadastro do financeiro (fin_veiculo, uso Funerário/Ambulância)
+const VEICULOS_URL = "https://api.planoassistencialintegrado.com.br/telemetria_01.php?action=veiculos";
+const VEICULOS_CACHE = "tele_veiculos_cache";
 /* ======================= Tipos ======================= */
 
 export type TipoTele = "remocao" | "para_velorio" | "para_sepultamento";
@@ -32,8 +35,9 @@ export type TelemetriaHandle = {
     stopAndSave: () => Promise<void>;
 };
 
-/* ======================= Veículos fixos ======================= */
+/* ======================= Veículos ======================= */
 
+/** Reserva: usada só se o cadastro não puder ser lido e não houver lista guardada no aparelho. */
 const VEICULOS_FIXOS: VeiculoOpcao[] = [
     { nome: "STRADA", placa: "RDR8G25" },
     { nome: "S10", placa: "PRY7H63" },
@@ -47,6 +51,21 @@ const VEICULOS_FIXOS: VeiculoOpcao[] = [
     { nome: "DUCATO", placa: "PLL6E98" },
     { nome: "OUTRA EMPRESA", placa: null },
 ];
+
+const OUTRA_EMPRESA: VeiculoOpcao = { nome: "OUTRA EMPRESA", placa: null };
+
+function comOutraEmpresa(lista: VeiculoOpcao[]): VeiculoOpcao[] {
+    return [...lista.filter((v) => v.placa), OUTRA_EMPRESA];
+}
+
+function veiculosGuardados(): VeiculoOpcao[] {
+    if (typeof window === "undefined") return VEICULOS_FIXOS;
+    try {
+        const lista = JSON.parse(localStorage.getItem(VEICULOS_CACHE) || "null");
+        if (Array.isArray(lista) && lista.length) return comOutraEmpresa(lista);
+    } catch { }
+    return VEICULOS_FIXOS;
+}
 
 /* ======================= Utils ======================= */
 
@@ -330,7 +349,27 @@ export default forwardRef<
     const veiculoRef = useRef<VeiculoOpcao | null>(null);
     const activeRef = useRef(false);
 
-    const veiculosOpcoes = useMemo(() => VEICULOS_FIXOS, []);
+    const [veiculosOpcoes, setVeiculosOpcoes] = useState<VeiculoOpcao[]>(VEICULOS_FIXOS);
+
+    // Ao abrir: mostra a última lista guardada e atualiza pelo cadastro (sem internet, fica a guardada)
+    useEffect(() => {
+        if (!open) return;
+        setVeiculosOpcoes(veiculosGuardados());
+        let vivo = true;
+        fetch(VEICULOS_URL, { credentials: "include", cache: "no-store" })
+            .then((r) => r.json())
+            .then((j) => {
+                if (!vivo || j?.erro || !Array.isArray(j?.dados)) return;
+                const lista: VeiculoOpcao[] = j.dados
+                    .map((v: any) => ({ nome: String(v?.nome || "").toUpperCase(), placa: normalizePlaca(v?.placa) }))
+                    .filter((v: VeiculoOpcao) => v.nome && v.placa && v.placa.length === 7);
+                if (!lista.length) return;
+                try { localStorage.setItem(VEICULOS_CACHE, JSON.stringify(lista)); } catch { }
+                setVeiculosOpcoes(comOutraEmpresa(lista));
+            })
+            .catch(() => { });
+        return () => { vivo = false; };
+    }, [open]);
 
     const veiculoSelecionado = useMemo(() => {
         return veiculosOpcoes.find((v) => veiculoLabel(v) === veiculo) || null;

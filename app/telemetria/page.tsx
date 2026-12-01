@@ -2390,7 +2390,7 @@ type FrotaVeiculo = {
 };
 type FrotaMotoristaVeiculo = { placa: string; nome: string; viagens: number; km: number; km_atendimento: number };
 type FrotaMotorista = {
-    nome: string; km: KmEtapas; km_total: number; km_atendimento: number; viagens: number; vmax: number; excessos: number;
+    nome: string; km: KmEtapas; km_total: number; km_atendimento: number; viagens: number; vmax: number; excessos: number; excessos_vermelho?: number;
     veiculos: FrotaMotoristaVeiculo[];
 };
 type FrotaExcesso = {
@@ -2409,6 +2409,7 @@ type FrotaAtendimento = {
 type ResumoFrota = {
     periodo: { de: string; ate: string };
     limite_vel: number;
+    limite_vermelho?: number;
     ultima_posicao: string | null;
     totais: { km: number; km_atendimento: number; km_fora: number; custo: number; custo_atendimento: number; custo_fora: number; km_cartao: number };
     veiculos: FrotaVeiculo[];
@@ -2464,6 +2465,11 @@ function pfHaQuanto(v?: string | null) {
     if (min < 60) return `há ${min} min`;
     if (min < 48 * 60) return `há ${Math.round(min / 60)} h`;
     return `há ${Math.round(min / 1440)} dias`;
+}
+/** 01/12/2026: de 130 a 139 km/h amarelo; 140 ou mais vermelho. */
+const VEL_VERMELHO = 140;
+function corVel(v: number) {
+    return v >= VEL_VERMELHO ? "bg-[#FDECEA] text-[#B42318]" : "bg-[#FCF3CC] text-[#7A5D00]";
 }
 function pfAtend(k: KmEtapas) {
     return (k.remocao || 0) + (k.para_velorio || 0) + (k.para_sepultamento || 0);
@@ -2583,6 +2589,7 @@ function CardsFrota({ r }: { r: ResumoFrota }) {
     const t = r.totais;
     const comCartao = r.motoristas.filter((m) => m.nome !== "Sem cartão").reduce((s, m) => s + m.viagens, 0);
     const vmax = r.excessos.reduce((s, e) => Math.max(s, e.vmax), 0);
+    const vermelhos = r.excessos.filter((e) => e.vmax >= (r.limite_vermelho ?? VEL_VERMELHO)).length;
     return (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             <CardFrota titulo="Km rodados" valor={pfKm(t.km)} sub={<>Custo: <b className="text-[#313C55] dark:text-white">{pfRs(t.custo)}</b></>} />
@@ -2590,10 +2597,19 @@ function CardsFrota({ r }: { r: ResumoFrota }) {
             <CardFrota titulo="Fora de atendimento" valor={pfKm(t.km_fora)} sub={<>{pfPct(t.km_fora, t.km)} · custo <b className="text-[#313C55] dark:text-white">{pfRs(t.custo_fora)}</b></>} />
             <CardFrota titulo="Motorista identificado" valor={pfPct(t.km_cartao, t.km)} sub={`${pfKm(t.km_cartao)} com cartão · ${comCartao} viagens`} />
             <CardFrota
-                titulo={`Acima de ${r.limite_vel} km/h`}
+                titulo={`${r.limite_vel} km/h ou mais`}
                 valor={`${r.excessos.length} ${r.excessos.length === 1 ? "vez" : "vezes"}`}
-                sub={vmax ? `máxima de ${vmax} km/h` : "nenhum excesso no período"}
-                alerta={r.excessos.length > 0}
+                sub={
+                    r.excessos.length ? (
+                        <>
+                            <span className="rounded bg-[#FCF3CC] px-1.5 font-bold text-[#7A5D00]">{r.excessos.length - vermelhos} de {r.limite_vel} a {(r.limite_vermelho ?? VEL_VERMELHO) - 1}</span>{" "}
+                            <span className="rounded bg-[#FDECEA] px-1.5 font-bold text-[#B42318]">{vermelhos} de {r.limite_vermelho ?? VEL_VERMELHO}+</span> · máx. {vmax} km/h
+                        </>
+                    ) : (
+                        "nenhum excesso no período"
+                    )
+                }
+                alerta={vermelhos > 0}
             />
         </div>
     );
@@ -2727,7 +2743,7 @@ function AbaMotoristas({ r }: { r: ResumoFrota }) {
                             <th className={`${th} text-right`}>% fora</th>
                             <th className={`${th} text-right`}>Viagens</th>
                             <th className={`${th} text-right`}>Vel. máx.</th>
-                            <th className={`${th} text-right`}>Acima de {r.limite_vel}</th>
+                            <th className={`${th} text-right`}>{r.limite_vel}+ km/h</th>
                             <th className={th} aria-label="Ações"></th>
                         </tr>
                     </thead>
@@ -2750,7 +2766,14 @@ function AbaMotoristas({ r }: { r: ResumoFrota }) {
                                     <td className={`${td} text-right`}>{m.viagens}</td>
                                     <td className={`${td} text-right`}>{m.vmax ? `${m.vmax} km/h` : "—"}</td>
                                     <td className={`${td} text-right`}>
-                                        {m.excessos ? <span className="rounded-full bg-[#FDECEA] px-2.5 py-0.5 font-extrabold text-[#B42318]">{m.excessos}</span> : "—"}
+                                        {m.excessos ? (
+                                            <span className={`rounded-full px-2.5 py-0.5 font-extrabold ${corVel(m.excessos_vermelho ? VEL_VERMELHO : r.limite_vel)}`} title={`${m.excessos_vermelho || 0} de ${VEL_VERMELHO} km/h ou mais`}>
+                                                {m.excessos}
+                                                {m.excessos_vermelho ? ` (${m.excessos_vermelho} vermelho)` : ""}
+                                            </span>
+                                        ) : (
+                                            "—"
+                                        )}
                                     </td>
                                     <td className="px-2 py-1 text-right">
                                         <button type="button" onClick={() => setAberto(m)} className="inline-flex h-9 items-center justify-center rounded-xl bg-[#E9EFF6] px-4 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white">
@@ -2889,19 +2912,24 @@ function AbaExcessos({ r }: { r: ResumoFrota }) {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h2 className="text-lg font-extrabold text-[#313C55] dark:text-white">Excessos de velocidade</h2>
-                    <p className="text-sm text-slate-500 dark:text-[#AEB9CF]">Cada passagem acima do limite, com motorista, veículo e local da velocidade máxima.</p>
+                    <p className="text-sm text-slate-500 dark:text-[#AEB9CF]">Cada passagem a partir de {r.limite_vel} km/h, com motorista, veículo e local da velocidade máxima.</p>
                 </div>
-                <span className="inline-flex h-9 items-center rounded-xl bg-[#FDECEA] px-3 text-sm font-extrabold text-[#B42318]">Limite: {r.limite_vel} km/h</span>
+                <div className="flex flex-wrap gap-2">
+                    <span className="inline-flex h-9 items-center rounded-xl bg-[#FCF3CC] px-3 text-sm font-extrabold text-[#7A5D00]">
+                        {r.limite_vel} a {(r.limite_vermelho ?? VEL_VERMELHO) - 1} km/h
+                    </span>
+                    <span className="inline-flex h-9 items-center rounded-xl bg-[#FDECEA] px-3 text-sm font-extrabold text-[#B42318]">{r.limite_vermelho ?? VEL_VERMELHO} km/h ou mais</span>
+                </div>
             </div>
             {r.excessos.length === 0 ? (
-                <EmptyState title="Nenhum excesso no período" text={`Nenhuma passagem acima de ${r.limite_vel} km/h.`} />
+                <EmptyState title="Nenhum excesso no período" text={`Nenhuma passagem a ${r.limite_vel} km/h ou mais.`} />
             ) : (
                 <>
                     <div className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                         {topMot.map(([nome, x]) => (
                             <div key={nome} className="flex flex-col rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]">
                                 <span className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">{nome}</span>
-                                <span className="text-lg font-extrabold text-[#B42318] dark:text-[#FF9C92]">{x.n} · até {x.vmax} km/h</span>
+                                <span className={`text-lg font-extrabold ${x.vmax >= VEL_VERMELHO ? "text-[#B42318] dark:text-[#FF9C92]" : "text-[#7A5D00] dark:text-[#F2CB3F]"}`}>{x.n} · até {x.vmax} km/h</span>
                             </div>
                         ))}
                         {topVeic ? (
@@ -2931,7 +2959,7 @@ function AbaExcessos({ r }: { r: ResumoFrota }) {
                                         <td className="px-2 py-3 font-bold text-[#313C55] dark:text-white">{e.motorista}</td>
                                         <td className="whitespace-nowrap px-2 py-3">{e.veiculo}</td>
                                         <td className="px-2 py-3 text-right">
-                                            <span className="whitespace-nowrap rounded-full bg-[#FDECEA] px-2.5 py-0.5 font-extrabold text-[#B42318]">{e.vmax} km/h</span>
+                                            <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 font-extrabold ${corVel(e.vmax)}`}>{e.vmax} km/h</span>
                                         </td>
                                         <td className="whitespace-nowrap px-2 py-3 text-right text-slate-500 dark:text-[#AEB9CF]">{e.duracao_seg ? pfDur(e.duracao_seg) : "1 leitura"}</td>
                                         <td className="px-2 py-3">
@@ -3130,7 +3158,7 @@ function PainelAoVivo({
                     <KPI label="Em movimento" value={String(resumo.emMovimento)} />
                     <KPI label="Ignição ligada" value={String(resumo.ligados)} />
                     <KPI label="Sem localização" value={String(resumo.semLocalizacao)} />
-                    <KPI label={`Acima de ${LIMITE_VELOCIDADE_ALERTA} km/h`} value={String(resumo.velAlta)} />
+                    <KPI label={`${LIMITE_VELOCIDADE_ALERTA} km/h ou mais`} value={String(resumo.velAlta)} />
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <button
@@ -3175,7 +3203,7 @@ function PainelAoVivo({
                                 const placa = normalizePlaca(v.placa);
                                 const st = statusVeiculo(v);
                                 const cor = st.tone === "emerald" ? "bg-[#6E9A12]" : st.tone === "amber" ? "bg-[#F2CB3F]" : "bg-[#B9C3D1]";
-                                const alta = velocidadeAlerta(v.velocidade);
+                                const velN = Number(v.velocidade) || 0;
                                 return (
                                     <div key={placa} className="flex items-center gap-3 px-3 py-2">
                                         <input
@@ -3193,7 +3221,7 @@ function PainelAoVivo({
                                                 {Number(v.ignicao) === 1 && veiculoMotorista(v) !== "-" ? ` · ${veiculoMotorista(v)}` : ""}
                                             </div>
                                         </div>
-                                        <span className={`shrink-0 text-[13px] font-bold ${alta ? "text-[#B42318]" : "text-slate-600 dark:text-[#D6DCE8]"}`}>{fmtKmH(v.velocidade)}</span>
+                                        <span className={`shrink-0 rounded-full px-2 text-[13px] font-bold ${velN >= LIMITE_VELOCIDADE_ALERTA ? corVel(velN) : "text-slate-600 dark:text-[#D6DCE8]"}`}>{fmtKmH(v.velocidade)}</span>
                                         <button
                                             type="button"
                                             onClick={() => onDetalhe(v.placa)}
