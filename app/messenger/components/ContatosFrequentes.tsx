@@ -7,6 +7,9 @@
  * Servidor: aurora_09.php (contatos, favorito).
  * 01/12/2026: ListaContatos — tela "Contatos" do Messenger (botão no topo, ao lado da Nova conversa): todos os contatos
  * salvos, com busca, filtros, colunas ordenáveis e paginação; tocar abre a conversa. Servidor: aurora_30.php.
+ * 01/12/2026 (2): a tela não rolava (h-full sem altura definida no pai) — agora tem a mesma altura do Messenger e rola
+ * sozinha; paginação numerada (50 por página) no lugar do "Carregar mais" e barra de letras A–Z (# = nome que não começa
+ * com letra), que filtra pela inicial do nome.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { IconStar, IconStarFilled } from "@tabler/icons-react";
@@ -144,11 +147,14 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
     const [canal, setCanal] = useState("");
     const [favoritos, setFavoritos] = useState(false);
     const [salvos, setSalvos] = useState(false);
+    const [letra, setLetra] = useState("");
     const [ordem, setOrdem] = useState<Ordem>("nome");
     const [dir, setDir] = useState<"asc" | "desc">("asc");
     const [lista, setLista] = useState<ContatoLista[]>([]);
     const [total, setTotal] = useState(0);
     const [pagina, setPagina] = useState(1);
+    const [porPagina, setPorPagina] = useState(50);
+    const rolagem = useRef<HTMLDivElement>(null);
     const [carregando, setCarregando] = useState(false);
     const [erro, setErro] = useState("");
     const [aviso, setAviso] = useState("");
@@ -165,23 +171,26 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
             if (canal) u.searchParams.set("canal", canal);
             if (favoritos) u.searchParams.set("favoritos", "1");
             if (salvos) u.searchParams.set("salvos", "1");
+            if (letra) u.searchParams.set("letra", letra);
             u.searchParams.set("ordem", ordem);
             u.searchParams.set("dir", dir);
             u.searchParams.set("pagina", String(pag));
             u.searchParams.set("_", String(Date.now()));
             const r = await apiJson(u.toString());
             if (meu !== pedido.current) return;
-            const d = r.dados as { contatos: ContatoLista[]; total: number; pagina: number };
-            setLista((l) => (pag === 1 ? d.contatos : [...l, ...d.contatos]));
+            const d = r.dados as { contatos: ContatoLista[]; total: number; pagina: number; por_pagina?: number };
+            setLista(d.contatos);
             setTotal(d.total);
             setPagina(pag);
+            if (d.por_pagina) setPorPagina(d.por_pagina);
+            rolagem.current?.scrollTo({ top: 0 });
             setErro("");
         } catch (e: any) {
             if (meu === pedido.current) setErro(e?.message || "Não foi possível carregar os contatos.");
         } finally {
             if (meu === pedido.current) setCarregando(false);
         }
-    }, [q, tipo, canal, favoritos, salvos, ordem, dir]);
+    }, [q, tipo, canal, favoritos, salvos, letra, ordem, dir]);
 
     useEffect(() => {
         const t = setTimeout(() => carregar(1), q ? 350 : 0);
@@ -231,9 +240,28 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
     const pilula = (ativo: boolean) => `h-11 rounded-full border px-4 text-sm font-extrabold ${ativo ? "border-[#313C55] bg-[#313C55] text-white dark:border-[#3D6A99] dark:bg-[#3D6A99]" : "border-[#C9D1DE] bg-white text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white"}`;
     const selectCls = "h-11 rounded-xl border border-[#E1E5EC] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/12 dark:bg-[#232B3F] dark:text-white";
     const grade = "md:grid-cols-[36px_minmax(0,1.5fr)_150px_110px_minmax(0,1fr)_100px_minmax(0,1fr)]";
+    const paginas = Math.max(1, Math.ceil(total / porPagina));
+    // números de página: a primeira, a última e duas de cada lado da atual
+    const numeros: (number | "…")[] = [];
+    for (let n = 1; n <= paginas; n++) {
+        if (n === 1 || n === paginas || Math.abs(n - pagina) <= 2) numeros.push(n);
+        else if (numeros[numeros.length - 1] !== "…") numeros.push("…");
+    }
+    const irPara = (n: number) => n >= 1 && n <= paginas && n !== pagina && !carregando && carregar(n);
+    const btnPag = (ativo: boolean) => `flex h-10 min-w-[40px] items-center justify-center rounded-xl border px-2 text-sm font-extrabold disabled:opacity-40 ${ativo ? "border-[#313C55] bg-[#313C55] text-white dark:border-[#3D6A99] dark:bg-[#3D6A99]" : "border-[#C9D1DE] bg-white text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white"}`;
+    const paginacao = paginas > 1 && (
+        <div className="flex flex-wrap items-center justify-center gap-1.5 p-3">
+            <button type="button" onClick={() => irPara(pagina - 1)} disabled={pagina <= 1 || carregando} className={btnPag(false)} aria-label="Página anterior">‹ Anterior</button>
+            {numeros.map((n, i) => n === "…"
+                ? <span key={`r${i}`} className="px-1 text-sm font-bold text-[#8A93A6]">…</span>
+                : <button key={n} type="button" onClick={() => irPara(n)} disabled={carregando} className={btnPag(n === pagina)} aria-label={`Página ${n}`} aria-current={n === pagina ? "page" : undefined}>{n}</button>)}
+            <button type="button" onClick={() => irPara(pagina + 1)} disabled={pagina >= paginas || carregando} className={btnPag(false)} aria-label="Próxima página">Próxima ›</button>
+            <span className="w-full text-center text-[12.5px] text-[#5B6478] dark:text-[#AEB9CF]">Página {pagina} de {paginas} · {((pagina - 1) * porPagina + 1).toLocaleString("pt-BR")}–{Math.min(pagina * porPagina, total).toLocaleString("pt-BR")} de {total.toLocaleString("pt-BR")}</span>
+        </div>
+    );
 
     return (
-        <div className="h-full overflow-y-auto bg-[#F4F6F9] p-4 text-[#313C55] md:p-8 dark:bg-[#1C2334] dark:text-white">
+        <div ref={rolagem} className="h-[calc(100dvh-var(--header-height)-4.25rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain bg-[#F4F6F9] p-4 text-[#313C55] md:h-[calc(100dvh-var(--header-height))] md:p-8 dark:bg-[#1C2334] dark:text-white">
             <div className="mx-auto flex max-w-[1280px] flex-col gap-4">
                 <div className="flex items-center gap-4">
                     <div className="hidden h-14 w-14 flex-none items-center justify-center rounded-[18px] bg-[#313C55] text-white md:flex dark:bg-[#3D6A99]">
@@ -260,6 +288,15 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
                     </select>
                     <button type="button" onClick={() => setFavoritos((v) => !v)} className={pilula(favoritos)}>★ Favoritos</button>
                     <button type="button" onClick={() => setSalvos((v) => !v)} className={pilula(salvos)}>Com nome salvo</button>
+                </div>
+                {/* barra de letras: filtra pela inicial do nome (# = não começa com letra) */}
+                <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="group" aria-label="Filtrar pela inicial do nome">
+                    {["", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""), "#"].map((l) => (
+                        <button key={l || "todas"} type="button" onClick={() => setLetra(l)} aria-pressed={letra === l}
+                            className={`h-10 flex-none rounded-lg px-2.5 text-sm font-extrabold ${l === "" ? "min-w-[64px]" : "min-w-[36px]"} ${letra === l ? "bg-[#313C55] text-white dark:bg-[#3D6A99]" : "bg-white text-[#313C55] hover:bg-[#E9EDF3] dark:bg-[#232B3F] dark:text-white dark:hover:bg-white/10"}`}>
+                            {l || "Todas"}
+                        </button>
+                    ))}
                 </div>
                 {/* no celular as colunas viram estes botões de ordem */}
                 <div className="flex flex-wrap gap-2 text-[12px] font-extrabold text-[#5B6478] md:hidden dark:text-[#AEB9CF]">
@@ -306,11 +343,7 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
                     ))}
                     {!carregando && lista.length === 0 && !erro && <p className="m-0 px-4 py-6 text-center text-[14px] text-[#6B7488] dark:text-[#AEB9CF]">Nenhum contato encontrado com esses filtros.</p>}
                     {carregando && <p className="m-0 px-4 py-4 text-center text-[14px] text-[#6B7488] dark:text-[#AEB9CF]">Carregando…</p>}
-                    {!carregando && lista.length < total && (
-                        <div className="p-3 text-center">
-                            <button type="button" onClick={() => carregar(pagina + 1)} className="h-11 rounded-xl border border-[#C9D1DE] bg-white px-5 text-sm font-extrabold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white">Carregar mais ({(total - lista.length).toLocaleString("pt-BR")} restantes)</button>
-                        </div>
-                    )}
+                    {paginacao}
                 </div>
             </div>
         </div>
