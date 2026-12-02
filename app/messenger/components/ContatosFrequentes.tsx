@@ -10,9 +10,10 @@
  * 01/12/2026 (2): a tela não rolava (h-full sem altura definida no pai) — agora tem a mesma altura do Messenger e rola
  * sozinha; paginação numerada (50 por página) no lugar do "Carregar mais" e barra de letras A–Z (# = nome que não começa
  * com letra), que filtra pela inicial do nome.
+ * 02/12/2026: lápis em cada linha da tela Contatos para editar o nome salvo sem abrir a conversa (aurora_30.php, renomear).
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { IconStar, IconStarFilled } from "@tabler/icons-react";
+import { IconPencil, IconStar, IconStarFilled } from "@tabler/icons-react";
 import { apiJson, API_BASE } from "@/components/messenger/api";
 
 export type ContatoFrequente = { id: number; nome: string; telefone: string; tipo: string; empresa: string | null; favorito: boolean; conversas: number; ultima: string | null };
@@ -127,7 +128,7 @@ export default function ContatosFrequentes({ onEscolher }: { onEscolher: (c: Con
 // ===== Tela "Contatos" do Messenger (01/12/2026) =====
 
 export type ContatoLista = {
-    id: number; nome: string; salvo: boolean; telefone: string; canal: string; tipo: string; empresa: string | null; favorito: boolean;
+    id: number; nome: string; salvo: boolean; nome_salvo?: string | null; nome_whatsapp?: string | null; telefone: string; canal: string; tipo: string; empresa: string | null; favorito: boolean;
     criado_em: string | null; conversa_id: number | null; ultima: string | null; situacao: string; em_aberto: boolean; pode_abrir: boolean;
 };
 type Ordem = "nome" | "telefone" | "tipo" | "empresa" | "ultima" | "criado";
@@ -159,6 +160,11 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
     const [erro, setErro] = useState("");
     const [aviso, setAviso] = useState("");
     const pedido = useRef(0);
+    // 02/12/2026: edição do nome salvo
+    const [editando, setEditando] = useState<ContatoLista | null>(null);
+    const [nomeEdit, setNomeEdit] = useState("");
+    const [salvando, setSalvando] = useState(false);
+    const [erroEdit, setErroEdit] = useState("");
 
     const carregar = useCallback(async (pag: number) => {
         const meu = ++pedido.current;
@@ -198,10 +204,14 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
     }, [carregar, q]);
 
     useEffect(() => {
-        const esc = (e: KeyboardEvent) => e.key === "Escape" && onVoltar();
+        const esc = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            if (editando) setEditando(null);
+            else onVoltar();
+        };
         window.addEventListener("keydown", esc);
         return () => window.removeEventListener("keydown", esc);
-    }, [onVoltar]);
+    }, [onVoltar, editando]);
 
     const ordenar = (o: Ordem) => {
         if (o === ordem) setDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -224,6 +234,33 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
         }
     }
 
+    const abrirEdicao = (c: ContatoLista) => {
+        setAviso("");
+        setErroEdit("");
+        setNomeEdit(c.nome_salvo || c.nome_whatsapp || c.nome || "");
+        setEditando(c);
+    };
+
+    async function salvarNome(nome: string) {
+        if (!editando) return;
+        setSalvando(true);
+        setErroEdit("");
+        try {
+            const r = await apiJson(`${URL_CONTATOS}?action=renomear`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ contato_id: editando.id, nome: nome.trim() }),
+            });
+            setEditando(null);
+            setAviso(r?.msg || "Nome do contato salvo.");
+            await carregar(pagina);
+        } catch (e: any) {
+            setErroEdit(e?.message || "Não foi possível salvar o nome.");
+        } finally {
+            setSalvando(false);
+        }
+    }
+
     const tocar = (c: ContatoLista) => {
         setAviso("");
         if (c.pode_abrir && c.conversa_id) return onEscolher(c);
@@ -239,7 +276,7 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
     );
     const pilula = (ativo: boolean) => `h-11 rounded-full border px-4 text-sm font-extrabold ${ativo ? "border-[#313C55] bg-[#313C55] text-white dark:border-[#3D6A99] dark:bg-[#3D6A99]" : "border-[#C9D1DE] bg-white text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white"}`;
     const selectCls = "h-11 rounded-xl border border-[#E1E5EC] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/12 dark:bg-[#232B3F] dark:text-white";
-    const grade = "md:grid-cols-[36px_minmax(0,1.5fr)_150px_110px_minmax(0,1fr)_100px_minmax(0,1fr)]";
+    const grade = "md:grid-cols-[36px_minmax(0,1.5fr)_150px_110px_minmax(0,1fr)_100px_minmax(0,1fr)_40px]";
     const paginas = Math.max(1, Math.ceil(total / porPagina));
     // números de página: a primeira, a última e duas de cada lado da atual
     const numeros: (number | "…")[] = [];
@@ -319,9 +356,10 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
                         <span />
                         {cab("nome", "Nome")}{cab("telefone", "Telefone")}{cab("tipo", "Tipo")}{cab("empresa", "Empresa")}{cab("ultima", "Última conversa")}
                         <span className="uppercase tracking-wider">Situação</span>
+                        <span />
                     </div>
                     {lista.map((c) => (
-                        <div key={c.id} className={`grid grid-cols-[36px_minmax(0,1fr)] items-center gap-x-3 border-b border-[#EEF0F3] px-4 py-2 last:border-0 hover:bg-[#F6F8FB] ${grade} dark:border-white/10 dark:hover:bg-white/5`}>
+                        <div key={c.id} className={`grid grid-cols-[36px_minmax(0,1fr)_40px] items-center gap-x-3 border-b border-[#EEF0F3] px-4 py-2 last:border-0 hover:bg-[#F6F8FB] ${grade} dark:border-white/10 dark:hover:bg-white/5`}>
                             <button type="button" onClick={() => estrela(c)} className="flex h-9 w-9 items-center justify-center" aria-label={c.favorito ? "Tirar dos favoritos" : "Marcar como favorito"} title={c.favorito ? "Tirar dos favoritos" : "Marcar como favorito"}>
                                 {c.favorito ? <IconStarFilled size={19} className="text-[#E4BC30]" /> : <IconStar size={19} className="text-[#8A93A6]" />}
                             </button>
@@ -339,6 +377,9 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
                                 <span className="hidden text-[14px] md:block">{dataCurta(c.ultima)}</span>
                                 <span className={`hidden truncate text-[13px] font-bold md:block ${c.em_aberto ? "text-[#3D6A99] dark:text-[#A9BED6]" : "text-[#5B6478] dark:text-[#AEB9CF]"}`}>{c.situacao || (c.conversa_id ? "Encerrada" : "Sem conversa")}</span>
                             </button>
+                            <button type="button" onClick={() => abrirEdicao(c)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#5B6478] hover:bg-[#E9EDF3] dark:text-[#AEB9CF] dark:hover:bg-white/10" aria-label={`Editar nome de ${c.nome || telefoneBonito(c.telefone)}`} title="Editar nome">
+                                <IconPencil size={18} stroke={1.8} />
+                            </button>
                         </div>
                     ))}
                     {!carregando && lista.length === 0 && !erro && <p className="m-0 px-4 py-6 text-center text-[14px] text-[#6B7488] dark:text-[#AEB9CF]">Nenhum contato encontrado com esses filtros.</p>}
@@ -346,6 +387,35 @@ export function ListaContatos({ onVoltar, onEscolher }: { onVoltar: () => void; 
                     {paginacao}
                 </div>
             </div>
+            {editando && (
+                <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 md:items-center md:p-4" onClick={() => !salvando && setEditando(null)}>
+                    <form
+                        role="dialog" aria-modal="true" aria-labelledby="editar-contato-titulo"
+                        onClick={(e) => e.stopPropagation()}
+                        onSubmit={(e) => { e.preventDefault(); if (!salvando) salvarNome(nomeEdit); }}
+                        className="w-full max-w-[440px] rounded-t-2xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[#313C55] shadow-xl md:rounded-2xl md:pb-5 dark:bg-[#232B3F] dark:text-white"
+                    >
+                        <h2 id="editar-contato-titulo" className="m-0 text-lg font-extrabold">Editar nome do contato</h2>
+                        <p className="mb-0 mt-1 text-[13.5px] text-[#5B6478] dark:text-[#AEB9CF]">
+                            {[editando.telefone ? telefoneBonito(editando.telefone) : null, editando.nome_whatsapp ? `no WhatsApp: ${editando.nome_whatsapp}` : null].filter(Boolean).join(" · ") || "Contato sem telefone"}
+                        </p>
+                        <input
+                            autoFocus value={nomeEdit} onChange={(e) => setNomeEdit(e.target.value)} maxLength={150} aria-label="Nome do contato" placeholder="Nome do contato"
+                            className="mt-4 h-12 w-full rounded-xl border border-[#C9D1DE] bg-white px-3.5 text-[16px] outline-none focus:ring-2 focus:ring-[#3D6A99]/30 dark:border-white/25 dark:bg-[#1C2334]"
+                        />
+                        {erroEdit && <p className="mb-0 mt-2 text-[13px] font-bold text-[#B42318] dark:text-[#FF9C92]">{erroEdit}</p>}
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                            {editando.salvo && (
+                                <button type="button" disabled={salvando} onClick={() => salvarNome("")} className="mr-auto h-11 rounded-xl px-3 text-sm font-bold text-[#B42318] hover:bg-[#FDECEA] disabled:opacity-50 dark:text-[#FF9C92] dark:hover:bg-white/10" title="Volta a mostrar o nome do WhatsApp">
+                                    Remover nome salvo
+                                </button>
+                            )}
+                            <button type="button" disabled={salvando} onClick={() => setEditando(null)} className="ml-auto h-11 rounded-xl border border-[#C9D1DE] bg-white px-4 text-sm font-bold disabled:opacity-50 dark:border-white/25 dark:bg-[#232B3F]">Cancelar</button>
+                            <button type="submit" disabled={salvando || !nomeEdit.trim()} className="h-11 rounded-xl bg-[#313C55] px-5 text-sm font-extrabold text-white disabled:opacity-50 dark:bg-[#3D6A99]">{salvando ? "Salvando…" : "Salvar"}</button>
+                        </div>
+                    </form>
+                </div>
+            )}
         </div>
     );
 }

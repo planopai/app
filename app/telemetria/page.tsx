@@ -646,6 +646,7 @@ function tipoLabel(tipo?: string | null) {
     if (t === "remocao") return "Remoção";
     if (t === "para_velorio") return "Para velório";
     if (t === "para_sepultamento") return "Para sepultamento";
+    if (t === "retorno") return "Retorno";
     return tipo || "Não informado";
 }
 
@@ -2254,7 +2255,7 @@ function EmptyState({ title, text }: { title: string; text: string }) {
    Excessos de velocidade e resumo por atendimento.
    ======================================================================= */
 
-type KmEtapas = { remocao: number; para_velorio: number; para_sepultamento: number; fora: number };
+type KmEtapas = { remocao: number; para_velorio: number; para_sepultamento: number; retorno?: number; fora: number }; // 02/12/2026: retorno à base
 type FrotaVeiculo = {
     placa: string; nome: string; uso: string; combustivel: string | null; kml: number | null; preco_litro: number | null;
     rs_km: number | null; km: KmEtapas; km_total: number; km_atendimento: number; custo_atendimento: number; custo_fora: number;
@@ -2269,7 +2270,7 @@ type FrotaExcesso = {
     placa: string; veiculo: string; motorista: string; inicio: string; fim: string; duracao_seg: number; vmax: number;
     local: string; lat: number | null; lng: number | null; sepultamento_id: number | null; falecido: string | null; etapa: string | null;
 };
-type FrotaEtapaKey = "remocao" | "para_velorio" | "para_sepultamento";
+type FrotaEtapaKey = "remocao" | "para_velorio" | "para_sepultamento" | "retorno";
 type FrotaEtapa = {
     km: number; duracao_seg: number; veiculo: string | null; placa: string | null; motorista: string | null; agente: string;
     sem_rastreador: boolean;
@@ -2277,7 +2278,7 @@ type FrotaEtapa = {
 type FrotaEtapaItem = {
     id: number; tipo: string; inicio: string; fim: string | null; km: number; duracao_seg: number; mov_seg: number; parado_seg: number | null;
     vmax: number | null; veiculo: string; placa: string | null; motorista: string | null; agente: string; sem_rastreador: boolean; custo: number;
-    motivo?: string | null;
+    motivo?: string | null; ajuste?: string | null;
 };
 type FrotaAtendimento = {
     sepultamento_id: number; falecido: string; inicio: string; fim?: string | null; etapas: Partial<Record<FrotaEtapaKey, FrotaEtapa>>;
@@ -2300,15 +2301,17 @@ const FROTA_CORES: Record<keyof KmEtapas, string> = {
     remocao: "bg-[#313C55] dark:bg-[#A9BED6]",
     para_velorio: "bg-[#F2CB3F]",
     para_sepultamento: "bg-[#6E9A12]",
+    retorno: "bg-[#3D6A99] dark:bg-[#7FA3C9]",
     fora: "bg-[#D5DCE6] dark:bg-[#4A5570]",
 };
 const FROTA_ROTULO: Record<keyof KmEtapas, string> = {
     remocao: "Remoção",
     para_velorio: "Velório",
     para_sepultamento: "Sepultamento",
+    retorno: "Retorno",
     fora: "Fora de atendimento",
 };
-const FROTA_ETAPAS: FrotaEtapaKey[] = ["remocao", "para_velorio", "para_sepultamento"];
+const FROTA_ETAPAS: FrotaEtapaKey[] = ["remocao", "para_velorio", "para_sepultamento", "retorno"];
 
 function pfYmd(d: Date) {
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -2349,15 +2352,15 @@ function corVel(v: number) {
     return v >= VEL_VERMELHO ? "bg-[#FDECEA] text-[#B42318]" : "bg-[#FCF3CC] text-[#7A5D00]";
 }
 function pfAtend(k: KmEtapas) {
-    return (k.remocao || 0) + (k.para_velorio || 0) + (k.para_sepultamento || 0);
+    return (k.remocao || 0) + (k.para_velorio || 0) + (k.para_sepultamento || 0) + (k.retorno || 0);
 }
 
 function BarraEtapas({ km, total, alto = false }: { km: KmEtapas; total: number; alto?: boolean }) {
     return (
         <div className={`flex w-full overflow-hidden rounded-full bg-[#EDF1F6] dark:bg-[#1C2334] ${alto ? "h-5" : "h-3"}`}>
             {(Object.keys(FROTA_CORES) as (keyof KmEtapas)[]).map((k) =>
-                total > 0 && km[k] > 0 ? (
-                    <div key={k} className={FROTA_CORES[k]} style={{ width: `${(km[k] / total) * 100}%` }} title={`${FROTA_ROTULO[k]}: ${pfKm(km[k])}`} />
+                total > 0 && (km[k] || 0) > 0 ? (
+                    <div key={k} className={FROTA_CORES[k]} style={{ width: `${((km[k] || 0) / total) * 100}%` }} title={`${FROTA_ROTULO[k]}: ${pfKm(km[k] || 0)}`} />
                 ) : null
             )}
         </div>
@@ -2555,6 +2558,7 @@ function AbaUsoFrota({ r }: { r: ResumoFrota }) {
                             <th className={`${th} text-right`}>Remoção</th>
                             <th className={`${th} text-right`}>Velório</th>
                             <th className={`${th} text-right`}>Sepult.</th>
+                            <th className={`${th} text-right`}>Retorno</th>
                             <th className={`${th} text-right`}>Fora</th>
                             <th className={`${th} text-right`}>Custo atend.</th>
                             <th className={`${th} text-right`}>Custo fora</th>
@@ -2578,6 +2582,7 @@ function AbaUsoFrota({ r }: { r: ResumoFrota }) {
                                 <td className={`${td} text-right`}>{v.km.remocao ? pfKm(v.km.remocao) : "—"}</td>
                                 <td className={`${td} text-right`}>{v.km.para_velorio ? pfKm(v.km.para_velorio) : "—"}</td>
                                 <td className={`${td} text-right`}>{v.km.para_sepultamento ? pfKm(v.km.para_sepultamento) : "—"}</td>
+                                <td className={`${td} text-right`}>{v.km.retorno ? pfKm(v.km.retorno) : "—"}</td>
                                 <td className={`${td} text-right`}>{pfKm(v.km.fora)}</td>
                                 <td className={`${td} text-right font-bold text-[#313C55] dark:text-white`}>{v.custo_atendimento ? pfRs(v.custo_atendimento) : "—"}</td>
                                 <td className={`${td} text-right font-bold text-[#313C55] dark:text-white`}>{pfRs(v.custo_fora)}</td>
@@ -2680,22 +2685,68 @@ function AbaMotoristas({ r }: { r: ResumoFrota }) {
                 ))}
             </div>
 
-            {aberto ? <ModalMotorista m={aberto} onFechar={() => setAberto(null)} /> : null}
+            {aberto ? <ModalMotorista m={aberto} de={r.periodo.de} ate={r.periodo.ate} onFechar={() => setAberto(null)} /> : null}
         </section>
     );
 }
 
-function ModalMotorista({ m, onFechar }: { m: FrotaMotorista; onFechar: () => void }) {
+type MotEtapa = {
+    id: number; sepultamento_id: number; falecido: string; tipo: string; inicio: string; fim: string | null; duracao_seg: number;
+    km: number; veiculo: string; placa: string | null; pelo: "cartao" | "agente"; custo: number; ajuste?: string | null;
+};
+type MotFora = {
+    placa: string; veiculo: string; inicio: string; fim: string; km: number; duracao_seg: number; mov_seg: number;
+    vmax: number | null; de: string; para: string; custo: number;
+};
+type MotDetalhe = { motorista: string; etapas: MotEtapa[]; fora: MotFora[]; dias: { dia: string; viagens: number; km: number; duracao_seg: number }[] };
+// 02/12/2026: guarda o detalhe já buscado (mesmo motorista e período) para reabrir na hora
+const CACHE_MOTORISTA = new Map<string, MotDetalhe>();
+
+function ModalMotorista({ m, de, ate, onFechar }: { m: FrotaMotorista; de: string; ate: string; onFechar: () => void }) {
+    const [aba, setAba] = useState<"veiculos" | "atendimentos" | "fora">("veiculos");
+    const chave = `${m.nome}|${de}|${ate}`;
+    const [det, setDet] = useState<MotDetalhe | null>(() => CACHE_MOTORISTA.get(chave) ?? null);
+    const [carregando, setCarregando] = useState(false);
+    const [erroDet, setErroDet] = useState<string | null>(null);
+    const [rotaIdsM, setRotaIdsM] = useState<number[] | null>(null);
+    const [trechoM, setTrechoM] = useState<{ placa: string; ini: string; fim: string } | null>(null);
+
+    // Só busca quando abre a aba Atendimentos ou Fora de atendimento (o painel continua leve)
     useEffect(() => {
-        const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onFechar(); };
+        if (aba === "veiculos" || det || carregando) return;
+        let vivo = true;
+        setCarregando(true);
+        setErroDet(null);
+        const qs = new URLSearchParams({ action: "motorista", nome: m.nome, de, ate, _t: String(Date.now()) });
+        fetch(`${TELEMETRIA_01_URL}?${qs}`, { credentials: "include", cache: "no-store" })
+            .then((r) => r.json())
+            .then((j) => {
+                if (!vivo) return;
+                if (!j || j.erro) throw new Error(j?.msg || "Falha ao carregar.");
+                CACHE_MOTORISTA.set(chave, j.dados);
+                setDet(j.dados);
+            })
+            .catch((e) => vivo && setErroDet(e?.message || "Falha ao carregar."))
+            .finally(() => vivo && setCarregando(false));
+        return () => { vivo = false; };
+    }, [aba, det, chave]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    useEffect(() => {
+        const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !rotaIdsM && !trechoM) onFechar(); };
         window.addEventListener("keydown", esc);
         const corpo = document.body.style.overflow;
         document.body.style.overflow = "hidden";
         return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = corpo; };
-    }, [onFechar]);
+    }, [onFechar, rotaIdsM, trechoM]);
 
     if (typeof document === "undefined") return null;
     const fora = m.km.fora;
+    const abaBtn = (on: boolean) =>
+        `inline-flex h-10 items-center justify-center rounded-xl px-4 text-[13px] font-bold ${on ? "bg-[#313C55] text-white dark:bg-[#3D6A99]" : "border bg-white text-[#313C55] dark:bg-[#1C2334] dark:text-[#D6DCE8]"}`;
+    const thM = "px-2 py-2 text-[11.5px] font-extrabold uppercase";
+    const corEt: Record<string, string> = { remocao: "bg-[#313C55]", para_velorio: "bg-[#F2CB3F]", para_sepultamento: "bg-[#6E9A12]", retorno: "bg-[#3D6A99]" };
+    const hora = (v?: string | null) => (v ? String(v).slice(11, 16) : "—");
+    const diaFmt = (v: string) => { const [y, mo, d] = v.slice(0, 10).split("-"); return `${d}/${mo}`; };
     const box = "flex flex-col gap-0.5 rounded-xl bg-[#F1F4F8] p-3 dark:bg-[#1C2334]";
     const rot = "text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]";
 
@@ -2706,7 +2757,7 @@ function ModalMotorista({ m, onFechar }: { m: FrotaMotorista; onFechar: () => vo
                 aria-modal="true"
                 aria-label={`Detalhe de ${m.nome}`}
                 onClick={(e) => e.stopPropagation()}
-                className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white lg:max-w-[860px] lg:rounded-2xl dark:bg-[#232B3F]"
+                className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white lg:max-w-[1100px] lg:rounded-2xl dark:bg-[#232B3F]"
             >
                 <div className="flex items-center justify-between gap-3 border-b px-5 py-4 dark:border-white/10">
                     <div>
@@ -2726,6 +2777,120 @@ function ModalMotorista({ m, onFechar }: { m: FrotaMotorista; onFechar: () => vo
                         <div className={box}><span className={rot}>Viagens</span><span className="text-lg font-extrabold text-[#313C55] dark:text-white">{m.viagens}</span></div>
                     </div>
                     <BarraEtapas km={m.km} total={m.km_total} alto />
+                    <div className="flex flex-wrap gap-2" role="tablist">
+                        <button type="button" className={abaBtn(aba === "veiculos")} onClick={() => setAba("veiculos")}>Veículos</button>
+                        <button type="button" className={abaBtn(aba === "atendimentos")} onClick={() => setAba("atendimentos")}>
+                            Atendimentos{det ? ` · ${det.etapas.length}` : ""}
+                        </button>
+                        <button type="button" className={abaBtn(aba === "fora")} onClick={() => setAba("fora")}>
+                            Fora de atendimento{det ? ` · ${det.fora.length}` : ""}
+                        </button>
+                    </div>
+                    {aba !== "veiculos" && carregando ? <EmptyState title="Carregando..." text="Buscando as etapas e as viagens do período." /> : null}
+                    {aba !== "veiculos" && erroDet ? <div className="rounded-xl bg-[#FDECEA] p-3 text-sm font-bold text-[#B42318]">{erroDet}</div> : null}
+                    {aba === "atendimentos" && det ? (
+                        det.etapas.length === 0 ? (
+                            <EmptyState title="Nenhuma etapa no período" text="Etapas de remoção, velório e sepultamento feitas por este motorista aparecem aqui." />
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full min-w-[820px] text-sm">
+                                    <thead className="text-left text-slate-500 dark:text-[#AEB9CF]">
+                                        <tr>
+                                            <th className={thM}>Atendimento</th>
+                                            <th className={thM}>Etapa</th>
+                                            <th className={thM}>Data e horário</th>
+                                            <th className={thM}>Veículo</th>
+                                            <th className={`${thM} text-right`}>Km</th>
+                                            <th className={`${thM} text-right`}>Duração</th>
+                                            <th className={`${thM} text-right`}>Custo</th>
+                                            <th className={thM} aria-label="Rota"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {det.etapas.map((e) => (
+                                            <tr key={e.id} className="border-t dark:border-white/10">
+                                                <td className="px-2 py-2">
+                                                    <div className="font-bold text-[#313C55] dark:text-white">#{e.sepultamento_id} · {e.falecido || "Sem nome"}</div>
+                                                    {e.pelo === "agente" ? <div className="text-xs text-slate-500 dark:text-[#AEB9CF]">sem cartão lido: pela fase registrada</div> : null}
+                                                </td>
+                                                <td className="px-2 py-2">
+                                                    <span className="inline-flex items-center gap-1.5 font-bold">
+                                                        <span className={`size-2.5 rounded-full ${corEt[e.tipo] ?? "bg-slate-400"}`} aria-hidden="true" />
+                                                        {tipoLabel(e.tipo)}
+                                                    </span>
+                                                </td>
+                                                <td className="whitespace-nowrap px-2 py-2">
+                                                    {diaFmt(e.inicio)} {hora(e.inicio)} → {hora(e.fim)}
+                                                    {e.ajuste ? <div className="text-[11px] font-bold text-[#7A5D00] dark:text-[#F2CB3F]" title={e.ajuste}>horário pelo rastreador</div> : null}
+                                                </td>
+                                                <td className="px-2 py-2">{e.veiculo}{e.placa ? ` · ${e.placa}` : ""}</td>
+                                                <td className="whitespace-nowrap px-2 py-2 text-right font-extrabold text-[#313C55] dark:text-white">{e.km.toLocaleString("pt-BR")} km</td>
+                                                <td className="whitespace-nowrap px-2 py-2 text-right">{pfDur(e.duracao_seg)}</td>
+                                                <td className="whitespace-nowrap px-2 py-2 text-right">{pfRs(e.custo)}</td>
+                                                <td className="px-2 py-1.5 text-right">
+                                                    <button type="button" onClick={() => setRotaIdsM([e.id])} className="inline-flex h-9 items-center justify-center rounded-xl bg-[#E9EFF6] px-3 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white">Rota</button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )
+                    ) : null}
+                    {aba === "fora" && det ? (
+                        det.fora.length === 0 ? (
+                            <EmptyState title="Nenhuma viagem fora de atendimento" text="Viagens de 500 m ou mais com o cartão deste motorista, fora das etapas, aparecem aqui." />
+                        ) : (
+                            <>
+                                <div className="flex flex-wrap gap-2">
+                                    {det.dias.map((d) => (
+                                        <span key={d.dia} className="inline-flex flex-col rounded-xl bg-[#F1F4F8] px-3 py-2 text-[12.5px] dark:bg-[#1C2334]">
+                                            <span className="font-extrabold text-[#313C55] dark:text-white">{diaFmt(d.dia)}</span>
+                                            <span className="text-slate-500 dark:text-[#AEB9CF]">{d.km.toLocaleString("pt-BR")} km · {pfDur(d.duracao_seg)} · {d.viagens} viag.</span>
+                                        </span>
+                                    ))}
+                                </div>
+                                <div className="overflow-x-auto">
+                                    <table className="w-full min-w-[900px] text-sm">
+                                        <thead className="text-left text-slate-500 dark:text-[#AEB9CF]">
+                                            <tr>
+                                                <th className={thM}>Dia</th>
+                                                <th className={thM}>Saída → chegada</th>
+                                                <th className={thM}>Veículo</th>
+                                                <th className={thM}>De → para</th>
+                                                <th className={`${thM} text-right`}>Km</th>
+                                                <th className={`${thM} text-right`}>Em movimento</th>
+                                                <th className={`${thM} text-right`}>Vel. máx.</th>
+                                                <th className={thM} aria-label="Rota"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {det.fora.map((f, i) => (
+                                                <tr key={`${f.placa}-${f.inicio}-${i}`} className="border-t dark:border-white/10">
+                                                    <td className="whitespace-nowrap px-2 py-2 font-bold text-[#313C55] dark:text-white">{diaFmt(f.inicio)}</td>
+                                                    <td className="whitespace-nowrap px-2 py-2">{hora(f.inicio)} → {hora(f.fim)} <span className="text-xs text-slate-500 dark:text-[#AEB9CF]">({pfDur(f.duracao_seg)})</span></td>
+                                                    <td className="whitespace-nowrap px-2 py-2">{f.veiculo}</td>
+                                                    <td className="max-w-[320px] px-2 py-2 text-xs text-slate-600 dark:text-[#AEB9CF]">
+                                                        <div className="truncate" title={f.de}>{f.de || "—"}</div>
+                                                        <div className="truncate" title={f.para}>→ {f.para || "—"}</div>
+                                                    </td>
+                                                    <td className="whitespace-nowrap px-2 py-2 text-right font-extrabold text-[#313C55] dark:text-white">{f.km.toLocaleString("pt-BR")} km</td>
+                                                    <td className="whitespace-nowrap px-2 py-2 text-right">{pfDur(f.mov_seg)}</td>
+                                                    <td className="whitespace-nowrap px-2 py-2 text-right">
+                                                        {f.vmax ? <span className={f.vmax >= LIMITE_VELOCIDADE_ALERTA ? `rounded-full px-2 py-0.5 font-extrabold ${corVel(f.vmax)}` : ""}>{f.vmax} km/h</span> : "—"}
+                                                    </td>
+                                                    <td className="px-2 py-1.5 text-right">
+                                                        <button type="button" onClick={() => setTrechoM({ placa: f.placa, ini: f.inicio, fim: f.fim })} className="inline-flex h-9 items-center justify-center rounded-xl bg-[#E9EFF6] px-3 text-[13px] font-bold text-[#313C55] dark:bg-[#3D6A99]/30 dark:text-white">Rota</button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </>
+                        )
+                    ) : null}
+                    {aba === "veiculos" ? (
                     <div className="overflow-x-auto">
                         <table className="w-full min-w-[600px] text-sm">
                             <thead className="text-left text-slate-500 dark:text-[#AEB9CF]">
@@ -2760,6 +2925,7 @@ function ModalMotorista({ m, onFechar }: { m: FrotaMotorista; onFechar: () => vo
                             </tbody>
                         </table>
                     </div>
+                    ) : null}
                 </div>
                 <div className="flex justify-end gap-2 border-t bg-[#F6F8FB] px-5 py-3 dark:border-white/10 dark:bg-[#1C2334]">
                     <button type="button" onClick={onFechar} className="inline-flex h-11 items-center justify-center rounded-xl bg-[#313C55] px-5 text-sm font-bold text-white dark:bg-[#F2CB3F] dark:text-[#313C55]">
@@ -2767,6 +2933,11 @@ function ModalMotorista({ m, onFechar }: { m: FrotaMotorista; onFechar: () => vo
                     </button>
                 </div>
             </div>
+            {/* o clique no fundo da rota não pode fechar também o modal do motorista (o evento sobe pelo portal) */}
+            <span onClick={(ev) => ev.stopPropagation()}>
+                {rotaIdsM ? <ModalRota ids={rotaIdsM} onFechar={() => setRotaIdsM(null)} /> : null}
+                {trechoM ? <ModalRota ids={[]} trecho={trechoM} onFechar={() => setTrechoM(null)} /> : null}
+            </span>
         </div>,
         document.body
     );
@@ -2920,7 +3091,7 @@ function ResumoAtendimentosFrota({
         );
     const chip = "rounded-xl bg-[#F1F4F8] px-3 py-2 dark:bg-[#1C2334]";
     const rot = "text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-[#AEB9CF]";
-    const corEtapa: Record<string, string> = { remocao: "bg-[#313C55]", para_velorio: "bg-[#F2CB3F]", para_sepultamento: "bg-[#6E9A12]" };
+    const corEtapa: Record<string, string> = { remocao: "bg-[#313C55]", para_velorio: "bg-[#F2CB3F]", para_sepultamento: "bg-[#6E9A12]", retorno: "bg-[#3D6A99]" };
 
     return (
         <div className="mb-5 flex flex-col gap-4">
@@ -3008,7 +3179,10 @@ function ResumoAtendimentosFrota({
                                                             </td>
                                                             <td className="px-2 py-2">{e.veiculo}{e.placa ? ` · ${e.placa}` : ""}</td>
                                                             <td className="px-2 py-2">{[e.motorista, e.agente].filter(Boolean).join(" / ") || "—"}</td>
-                                                            <td className="whitespace-nowrap px-2 py-2">{pfDataHora(e.inicio)} → {e.fim ? String(e.fim).slice(11, 16) : "—"}</td>
+                                                            <td className="whitespace-nowrap px-2 py-2">
+                                                                {pfDataHora(e.inicio)} → {e.fim ? String(e.fim).slice(11, 16) : "—"}
+                                                                {e.ajuste ? <div className="text-[11px] font-bold text-[#7A5D00] dark:text-[#F2CB3F]" title={e.ajuste}>horário pelo rastreador</div> : null}
+                                                            </td>
                                                             <td className="whitespace-nowrap px-2 py-2 text-right font-extrabold text-[#313C55] dark:text-white">{e.sem_rastreador ? <span className="text-xs font-bold text-[#B42318]">{e.motivo || "sem rastreador"}</span> : `${e.km.toLocaleString("pt-BR")} km`}</td>
                                                             <td className="whitespace-nowrap px-2 py-2 text-right">{pfDur(e.duracao_seg)}</td>
                                                             <td className="whitespace-nowrap px-2 py-2 text-right">{e.parado_seg == null ? "—" : pfDur(e.mov_seg)}</td>
@@ -3206,10 +3380,10 @@ type RotaEtapa = {
     id: number; sepultamento_id: number; tipo: string; falecido: string; agente: string; veiculo: string; placa: string | null;
     inicio: string | null; fim: string | null; km: number | null; vmax: number | null; origem: "rastreador" | "gravado" | "sem_dados";
     pontos: { lat: number; lng: number; t: number | null; v: number | null }[];
-    motorista?: string | null; vmed?: number | null; mov_seg?: number; motivo?: string | null;
+    motorista?: string | null; vmed?: number | null; mov_seg?: number; motivo?: string | null; ajuste?: string | null;
 };
 
-function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
+function ModalRota({ ids, trecho, onFechar }: { ids: number[]; trecho?: { placa: string; ini: string; fim: string } | null; onFechar: () => void }) {
     const [dados, setDados] = useState<RotaEtapa[] | null>(null);
     const [erro, setErro] = useState<string | null>(null);
     const [sel, setSel] = useState(0);
@@ -3218,7 +3392,11 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
         let vivo = true;
         (async () => {
             try {
-                const r = await fetch(`${TELEMETRIA_01_URL}?action=rota&ids=${ids.join(",")}&_t=${Date.now()}`, { credentials: "include", cache: "no-store" });
+                // 02/12/2026: trecho = viagem fora de atendimento (placa + horário); sem trecho, as etapas pelos ids
+                const url = trecho
+                    ? `${TELEMETRIA_01_URL}?${new URLSearchParams({ action: "trecho", placa: trecho.placa, ini: trecho.ini, fim: trecho.fim, _t: String(Date.now()) })}`
+                    : `${TELEMETRIA_01_URL}?action=rota&ids=${ids.join(",")}&_t=${Date.now()}`;
+                const r = await fetch(url, { credentials: "include", cache: "no-store" });
                 if (r.status === 401) {
                     window.location.href = "/login";
                     return;
@@ -3237,7 +3415,7 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
         return () => {
             vivo = false;
         };
-    }, [ids]);
+    }, [ids, trecho]);
 
     useEffect(() => {
         const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onFechar(); };
@@ -3276,9 +3454,11 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
             >
                 <div className="flex items-center justify-between gap-3 border-b px-5 py-4 dark:border-white/10">
                     <div className="min-w-0">
-                        <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">Rota do atendimento{e ? ` · ${tipoLabel(e.tipo)}` : ""}</div>
+                        <div className="text-[12px] font-extrabold uppercase text-slate-500 dark:text-[#AEB9CF]">
+                            {e?.tipo === "fora" ? "Trajeto fora de atendimento" : `Rota do atendimento${e ? ` · ${tipoLabel(e.tipo)}` : ""}`}
+                        </div>
                         <div className="truncate text-xl font-extrabold text-[#313C55] dark:text-white">
-                            {e ? `#${e.sepultamento_id} · ${e.falecido || "Sem nome"}` : "Carregando..."}
+                            {!e ? "Carregando..." : e.tipo === "fora" ? `${e.veiculo}${e.placa ? ` · ${e.placa}` : ""}` : `#${e.sepultamento_id} · ${e.falecido || "Sem nome"}`}
                         </div>
                     </div>
                     <button type="button" aria-label="Fechar" onClick={onFechar} className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#F1F4F8] text-lg font-bold text-[#313C55] dark:bg-[#1C2334] dark:text-white">
@@ -3332,6 +3512,7 @@ function ModalRota({ ids, onFechar }: { ids: number[]; onFechar: () => void }) {
                                 )}
                             </div>
                             <span className="text-[12.5px] text-slate-500 dark:text-[#AEB9CF]">
+                                {e.ajuste ? <b className="text-[#7A5D00] dark:text-[#F2CB3F]">{e.ajuste}. </b> : null}
                                 {e.pontos.length} pontos · {origem} · agente {e.agente || "—"}. Média = km ÷ tempo em movimento. Pontos sem GPS válido e saltos impossíveis ficam fora.
                             </span>
                         </>

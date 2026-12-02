@@ -12,6 +12,8 @@
  *   GET  ?action=resumo&de=AAAA-MM-DD&ate=AAAA-MM-DD   → painel inteiro do período
  *   POST ?action=sincronizar                           → busca agora o que falta (até 4 janelas por chamada; o front repete até em_dia)
  *   GET  ?action=rota&ids=1,2,3                         → trajeto de cada etapa (posições do rastreador; sem elas, os pontos gravados)
+ *   GET  ?action=motorista&nome=…&de&ate               → modal do motorista: etapas que fez e viagens fora de atendimento
+ *   GET  ?action=trecho&placa=…&ini=…&fim=…            → rota de um trecho qualquer (viagem fora de atendimento)
  *   GET  ?action=veiculos                              → veículos para escolher na etapa (Acompanhamento)
  *
  * 02/12/2026: as etapas também saem do histórico de fases do atendimento (historico_sepultamentos):
@@ -31,7 +33,7 @@
  * cadastro); sem eles, os valores fixos abaixo. Resposta { erro, msg, dados }.
  */
 
-const TEL01_VERSAO = '2026-12-02k';
+const TEL01_VERSAO = '2026-12-02o';
 
 if (PHP_SAPI !== 'cli' && (string) ($_GET['action'] ?? '') === 'versao') {
     header('Content-Type: application/json; charset=utf-8');
@@ -71,7 +73,7 @@ const TEL01_VEICULOS = [
     'PLV6H34' => ['Ducato 6H34', 'atendimento', 'diesel', 8.0],
 ];
 
-const TEL01_ETAPAS = ['remocao', 'para_velorio', 'para_sepultamento'];
+const TEL01_ETAPAS = ['remocao', 'para_velorio', 'para_sepultamento', 'retorno']; // 02/12/2026: retorno à base e recolhimento do material
 
 /**
  * 01/12/2026: frota com rastreador lida do cadastro do financeiro (fin_veiculo), no mesmo formato da lista reserva:
@@ -200,14 +202,20 @@ const TEL01_PARES_FASE = ['fase01' => ['fase02', 'remocao', 1], 'fase07' => ['fa
  * 02/12/2026: veículo da etapa montada pelo histórico. Entre os veículos de atendimento, vale o que leu o cartão de quem
  * iniciou a fase; sem isso, o que mais rodou no horário (pelo menos 200 m). Devolve [placa, motivo se não achou].
  */
-function tel01PlacaPorHorario(PDO $pdo, string $ini, string $fim, string $usuario): array
+function tel01PlacaPorHorario(PDO $pdo, string $ini, string $fim, string $usuario, bool $exigirCartao = false, array $outros = []): array
 {
-    if (strtotime($fim) - strtotime($ini) < 120) {
+    if (!$exigirCartao && strtotime($fim) - strtotime($ini) < 120) {
         return ['', 'etapa aberta e fechada no mesmo minuto'];
     }
     $a = date('Y-m-d H:i:s', strtotime($ini) - 180);
     $b = date('Y-m-d H:i:s', strtotime($fim) + 180);
-    $nome = explode(' ', trim(tel01SemAcento($usuario)))[0] ?? '';
+    $nomes = [];
+    foreach (array_merge([$usuario], $outros) as $u) {
+        $n = explode(' ', trim(tel01SemAcento((string) $u)))[0] ?? '';
+        if (strlen($n) >= 3) {
+            $nomes[] = $n;
+        }
+    }
     $st = $pdo->prepare('SELECT MAX(hod) - MIN(hod) AS rodou FROM tel_posicao WHERE placa = :p AND dh BETWEEN :a AND :b AND hod > 0');
     $stM = $pdo->prepare('SELECT DISTINCT motorista FROM tel_posicao WHERE placa = :p AND dh BETWEEN :a AND :b AND motorista IS NOT NULL AND motorista <> \'\'');
     $porCartao = ['', -1];
@@ -218,11 +226,13 @@ function tel01PlacaPorHorario(PDO $pdo, string $ini, string $fim, string $usuari
         }
         $st->execute([':p' => $pl, ':a' => $a, ':b' => $b]);
         $rodou = (int) ($st->fetchColumn() ?: 0);
-        if ($nome !== '' && strlen($nome) >= 3) {
+        if ($nomes) {
             $stM->execute([':p' => $pl, ':a' => $a, ':b' => $b]);
             foreach ($stM->fetchAll(PDO::FETCH_COLUMN) as $m) {
-                if (strpos(tel01SemAcento((string) $m), $nome) === 0 && $rodou > $porCartao[1]) {
-                    $porCartao = [$pl, $rodou];
+                foreach ($nomes as $nome) {
+                    if (strpos(tel01SemAcento((string) $m), $nome) === 0 && $rodou > $porCartao[1]) {
+                        $porCartao = [$pl, $rodou];
+                    }
                 }
             }
         }
@@ -233,10 +243,145 @@ function tel01PlacaPorHorario(PDO $pdo, string $ini, string $fim, string $usuari
     if ($porCartao[0] !== '') {
         return [$porCartao[0], null];
     }
+    if ($exigirCartao) {
+        return ['', null];
+    }
     if ($porKm[1] >= 200) {
         return [$porKm[0], null];
     }
     return ['', 'nenhum veículo de atendimento rodou no horário da etapa'];
+}
+
+/**
+ * 02/12/2026: viagens de um veículo na janela: começa quando passa a andar (> 3 km/h) e termina na primeira parada
+ * de 10 min ou mais (ou ignição desligada por 10 min). Devolve [[ta, tb, km, terminou], ...] em timestamps.
+ */
+function tel01Viagens(PDO $pdo, string $placa, int $a, int $b): array
+{
+    $st = $pdo->prepare('SELECT dh, vel, ign, hod FROM tel_posicao WHERE placa = :p AND dh BETWEEN :a AND :b ORDER BY dh');
+    $st->execute([':p' => $placa, ':a' => date('Y-m-d H:i:s', $a), ':b' => date('Y-m-d H:i:s', $b)]);
+    $out = [];
+    $vg = null;
+    $paradaDesde = null;
+    foreach ($st->fetchAll() as $p) {
+        $t = strtotime($p['dh']);
+        $anda = (int) ($p['vel'] ?? 0) > 3 && (int) $p['ign'] === 1;
+        $hod = (int) ($p['hod'] ?? 0);
+        if ($anda) {
+            if (!$vg) {
+                $vg = ['ta' => $t, 'tb' => $t, 'h0' => $hod, 'h1' => $hod];
+            }
+            $vg['tb'] = $t;
+            if ($hod > 0) {
+                $vg['h0'] = $vg['h0'] ?: $hod;
+                $vg['h1'] = $hod;
+            }
+            $paradaDesde = null;
+            continue;
+        }
+        if ($vg) {
+            $paradaDesde = $paradaDesde ?? $t;
+            if ($t - $paradaDesde >= 600) {
+                $out[] = [$vg['ta'], $paradaDesde, max(0, ($vg['h1'] - $vg['h0']) / 1000), true];
+                $vg = null;
+                $paradaDesde = null;
+            }
+        }
+    }
+    if ($vg) {
+        $out[] = [$vg['ta'], $paradaDesde ?? $vg['tb'], max(0, ($vg['h1'] - $vg['h0']) / 1000), false]; // cortada pela janela
+    }
+    return $out;
+}
+
+/** Posição com GPS mais próxima de um instante (depois dele, ou antes com $antes). */
+function tel01PosicaoEm(PDO $pdo, string $placa, int $t, bool $antes = false): ?array
+{
+    $st = $pdo->prepare($antes
+        ? 'SELECT lat, lng FROM tel_posicao WHERE placa = :p AND dh BETWEEN :a AND :t AND gps <> 0 AND lat IS NOT NULL ORDER BY dh DESC LIMIT 1'
+        : 'SELECT lat, lng FROM tel_posicao WHERE placa = :p AND dh BETWEEN :t AND :a AND gps <> 0 AND lat IS NOT NULL ORDER BY dh LIMIT 1');
+    $st->execute([':p' => $placa, ':t' => date('Y-m-d H:i:s', $t), ':a' => date('Y-m-d H:i:s', $antes ? $t - 1800 : $t + 1800)]);
+    $r = $st->fetch();
+    return $r ? [(float) $r['lat'], (float) $r['lng']] : null;
+}
+
+/**
+ * 02/12/2026: retorno e recolhimento, sem mudar a operação. Depois da chegada ao sepultamento ou da entrega no velório,
+ * a primeira viagem do mesmo veículo que termina perto de onde a etapa saiu (até 1 km) é o "retorno" do atendimento.
+ * No material recolhido, a viagem que terminou perto do toque (ida) e a volta ao ponto de saída também são "retorno".
+ * Nada que se cruze com outra etapa do mesmo veículo.
+ */
+function tel01RetornosDerivados(PDO $pdo, array $etapas, array $recolhidos): array
+{
+    $novas = [];
+    $cruza = function (string $placa, int $a, int $b) use (&$etapas, &$novas): bool {
+        foreach (array_merge($etapas, $novas) as $e) {
+            if ($e['placa'] === $placa && strtotime($e['fim_ts']) > $a + 60 && strtotime($e['inicio_ts']) < $b - 60) {
+                return true;
+            }
+        }
+        return false;
+    };
+    foreach ($etapas as $e) {
+        if ($e['placa'] === '' || !in_array($e['tipo'], ['para_sepultamento', 'para_velorio'], true)) {
+            continue;
+        }
+        $tIni = strtotime($e['inicio_ts']);
+        $tFim = strtotime($e['fim_ts']);
+        $saida = tel01PosicaoEm($pdo, $e['placa'], $tIni);
+        if (!$saida) {
+            continue;
+        }
+        foreach (tel01Viagens($pdo, $e['placa'], $tFim - 60, $tFim + 4 * 3600) as $v) {
+            if ($v[0] < $tFim - 60 || $v[2] < 0.3) {
+                continue;
+            }
+            $chegada = tel01PosicaoEm($pdo, $e['placa'], $v[1], true);
+            if ($chegada && tel01Hav($saida[0], $saida[1], $chegada[0], $chegada[1]) <= 1.0 && !$cruza($e['placa'], $v[0], $v[1])) {
+                $k = $e['tipo'] === 'para_sepultamento' ? 4 : 5;
+                $novas[] = ['id' => -($e['sepultamento_id'] * 10 + $k), 'sepultamento_id' => $e['sepultamento_id'], 'tipo' => 'retorno',
+                    'agente' => $e['agente'], 'falecido' => $e['falecido'], 'placa' => $e['placa'], 'veiculo_nome' => '',
+                    'inicio_ts' => date('Y-m-d H:i:s', $v[0]), 'fim_ts' => date('Y-m-d H:i:s', $v[1]), 'pontos_json' => null, 'distancia_km' => null,
+                    'motivo' => null, 'origem_etapa' => 'historico',
+                    'ajuste' => $e['tipo'] === 'para_sepultamento' ? 'retorno do sepultamento para a base, pelo rastreador' : 'retorno do velório para a base, pelo rastreador'];
+            }
+            break; // só a primeira viagem depois da etapa
+        }
+    }
+    foreach ($recolhidos as $h) {
+        $t = strtotime((string) $h['datahora']);
+        [$placa] = tel01PlacaPorHorario($pdo, date('Y-m-d H:i:s', $t - 7200), date('Y-m-d H:i:s', $t + 7200), (string) $h['usuario'], true);
+        if ($placa === '') {
+            continue;
+        }
+        $vs = tel01Viagens($pdo, $placa, $t - 7200, $t + 4 * 3600);
+        $ida = null;
+        foreach ($vs as $v) {
+            if ($v[3] && $v[2] >= 0.3 && $v[1] >= $t - 3600 && $v[1] <= $t + 300) {
+                $ida = $v; // a última que terminou antes do toque
+            }
+        }
+        if (!$ida || $cruza($placa, $ida[0], $ida[1])) {
+            continue;
+        }
+        $fimR = $ida[1];
+        $saida = tel01PosicaoEm($pdo, $placa, $ida[0]);
+        foreach ($vs as $v) {
+            if ($v[0] >= $ida[1] && $v[2] >= 0.3) {
+                $chegada = tel01PosicaoEm($pdo, $placa, $v[1], true);
+                if ($saida && $chegada && tel01Hav($saida[0], $saida[1], $chegada[0], $chegada[1]) <= 1.0 && !$cruza($placa, $v[0], $v[1])) {
+                    $fimR = $v[1];
+                }
+                break;
+            }
+        }
+        $sep = (int) $h['sepultamento_id'];
+        $novas[] = ['id' => -($sep * 10 + 6), 'sepultamento_id' => $sep, 'tipo' => 'retorno',
+            'agente' => (string) $h['usuario'], 'falecido' => (string) ($h['falecido'] ?? ''), 'placa' => $placa, 'veiculo_nome' => '',
+            'inicio_ts' => date('Y-m-d H:i:s', $ida[0]), 'fim_ts' => date('Y-m-d H:i:s', $fimR), 'pontos_json' => null, 'distancia_km' => null,
+            'motivo' => null, 'origem_etapa' => 'historico', 'ajuste' => 'recolhimento do material (ida e volta), pelo rastreador'];
+    }
+    return $novas;
 }
 
 /**
@@ -257,11 +402,11 @@ function tel01EtapasHistorico(PDO $pdo, string $ini, string $fim, array $sepIds 
     if (!$temTabela) {
         return [];
     }
-    $fases = "'fase01','fase02','fase07','fase08','fase09','fase10'";
     $params = [];
     $sql = "SELECT h.sepultamento_id, h.status_novo, h.datahora, h.usuario, s.falecido
             FROM historico_sepultamentos h LEFT JOIN sepultamentos s ON s.id = h.sepultamento_id
-            WHERE h.status_novo IN ($fases) AND COALESCE(h.desfeita, 0) = 0";
+            WHERE h.status_novo LIKE 'fase%' AND COALESCE(h.desfeita, 0) = 0
+              AND (h.status_anterior IS NULL OR h.status_anterior <> h.status_novo)"; // edições repetem a fase atual: não contam
     if ($sepIds) {
         $sepIds = array_values(array_unique(array_map('intval', $sepIds)));
         $sql .= ' AND h.sepultamento_id IN (' . implode(',', array_fill(0, count($sepIds), '?')) . ')';
@@ -281,32 +426,127 @@ function tel01EtapasHistorico(PDO $pdo, string $ini, string $fim, array $sepIds 
     }
     $out = [];
     $aberta = [];
+    $agora = time();
+    $montar = function (array $h0, ?array $h1, ?string $limite) use ($pdo, $ini, $fim, $sepIds, &$out, $agora) {
+        $sep = (int) $h0['sepultamento_id'];
+        [, $tipo, $k] = TEL01_PARES_FASE[(string) $h0['status_novo']];
+        $iniTs = (string) $h0['datahora'];
+        $fimTs = $h1 ? (string) $h1['datahora'] : null;
+        $usuarios = [(string) $h0['usuario'], (string) ($h1['usuario'] ?? '')];
+        $ajuste = null;
+        $placa = '';
+        $motivo = null;
+        if ($fimTs !== null && strtotime($fimTs) - strtotime($iniTs) >= 120) {
+            [$placa, $motivo] = tel01PlacaPorHorario($pdo, $iniTs, $fimTs, $usuarios[0]);
+            // 02/12/2026: remoção iniciada no app com o carro já rodando (atendimento aberto no caminho): vale a saída real
+            if ($placa !== '' && $tipo === 'remocao') {
+                $tIni = strtotime($iniTs);
+                foreach (tel01Viagens($pdo, $placa, $tIni - 7200, $tIni + 60) as $v) {
+                    if ($v[0] < $tIni - 120 && (!$v[3] || $v[1] >= $tIni)) {
+                        $iniTs = date('Y-m-d H:i:s', $v[0]);
+                        $ajuste = 'atendimento aberto com o veículo já a caminho: saída pelo rastreador';
+                    }
+                }
+            }
+        } elseif ($fimTs !== null) {
+            // 02/12/2026: fases tocadas juntas (na chegada): vale a viagem que terminou perto do toque, com o cartão de quem tocou
+            $tFim = strtotime($fimTs);
+            [$placa] = tel01PlacaPorHorario($pdo, date('Y-m-d H:i:s', $tFim - 7200), date('Y-m-d H:i:s', $tFim + 600), $usuarios[0], true, [$usuarios[1]]);
+            $melhor = null;
+            if ($placa !== '') {
+                foreach (tel01Viagens($pdo, $placa, $tFim - 7200, $tFim + 600) as $v) {
+                    if ($v[3] && $v[2] >= 0.5 && $v[1] >= $tFim - 1800 && $v[1] <= $tFim + 600
+                        && ($melhor === null || abs($v[1] - $tFim) < abs($melhor[1] - $tFim))) {
+                        $melhor = $v;
+                    }
+                }
+            }
+            if ($melhor) {
+                $iniTs = date('Y-m-d H:i:s', $melhor[0]);
+                $fimTs = date('Y-m-d H:i:s', $melhor[1]);
+                $ajuste = !empty($h0['_sem_inicio'])
+                    ? 'atendimento aberto depois da remoção: viagem pelo rastreador'
+                    : 'fases tocadas juntas: horário da viagem pelo rastreador';
+            } else {
+                $placa = '';
+                $motivo = 'etapa aberta e fechada no mesmo minuto';
+            }
+        } else {
+            // 02/12/2026: etapa iniciada e não encerrada no app: o fim é a chegada (primeira parada de 10 min) pelo rastreador
+            $tIni = strtotime($iniTs);
+            $tLim = min($limite ? strtotime($limite) : $tIni + 4 * 3600, $tIni + 4 * 3600, $agora);
+            if ($tLim - $tIni < 600) {
+                return; // ainda em andamento
+            }
+            [$placa, $motivo] = tel01PlacaPorHorario($pdo, $iniTs, date('Y-m-d H:i:s', $tLim), $usuarios[0]);
+            $chegada = null;
+            if ($placa !== '') {
+                foreach (tel01Viagens($pdo, $placa, $tIni - 300, $tLim) as $v) {
+                    if ($v[2] >= 0.3 && $v[1] > $tIni && $v[0] <= $tIni + 3600) {
+                        $chegada = $v[1];
+                        break;
+                    }
+                }
+            }
+            if ($chegada === null) {
+                return; // sem deslocamento no rastreador: não inventa etapa
+            }
+            $fimTs = date('Y-m-d H:i:s', $chegada);
+            $ajuste = 'fase de chegada não registrada no app: fim pela chegada no rastreador';
+        }
+        if (!$sepIds && ($fimTs < $ini || $iniTs > $fim)) {
+            return;
+        }
+        $out[] = [
+            'id' => -($sep * 10 + $k), 'sepultamento_id' => $sep, 'tipo' => $tipo,
+            'agente' => $usuarios[0], 'falecido' => (string) ($h0['falecido'] ?? ''),
+            'placa' => $placa, 'veiculo_nome' => $placa !== '' ? '' : 'Não identificado',
+            'inicio_ts' => $iniTs, 'fim_ts' => $fimTs, 'pontos_json' => null, 'distancia_km' => null,
+            'motivo' => $motivo, 'origem_etapa' => 'historico', 'ajuste' => $ajuste,
+        ];
+    };
+    $recolhidos = [];
+    $teveRemocao = [];
     foreach ($linhas as $h) {
         $sep = (int) $h['sepultamento_id'];
         $fase = (string) $h['status_novo'];
-        if (isset(TEL01_PARES_FASE[$fase])) {
-            $aberta[$sep][$fase] = $h; // vale o último início antes do fim
-            continue;
+        $fechou = false;
+        if ($fase === 'fase11') {
+            $recolhidos[] = $h;
         }
-        foreach (TEL01_PARES_FASE as $inicio => [$fimFase, $tipo, $k]) {
-            if ($fimFase !== $fase || empty($aberta[$sep][$inicio])) {
-                continue;
+        if ($fase === 'fase01') {
+            $teveRemocao[$sep] = true;
+        }
+        // 02/12/2026: corpo na clínica sem "Indo retirar" (remoção feita antes de abrir o atendimento)
+        if ($fase === 'fase02' && empty($teveRemocao[$sep]) && empty($aberta[$sep]['fase01'])) {
+            $teveRemocao[$sep] = true;
+            $montar(['status_novo' => 'fase01', '_sem_inicio' => true] + $h, $h, null);
+        }
+        foreach (TEL01_PARES_FASE as $inicio => [$fimFase]) {
+            if ($fimFase === $fase && !empty($aberta[$sep][$inicio])) {
+                $montar($aberta[$sep][$inicio]['h'], $h, null);
+                unset($aberta[$sep][$inicio]);
+                $fechou = true;
             }
-            $h0 = $aberta[$sep][$inicio];
-            unset($aberta[$sep][$inicio]);
-            $iniTs = (string) $h0['datahora'];
-            $fimTs = (string) $h['datahora'];
-            if (!$sepIds && ($fimTs < $ini || $iniTs > $fim)) {
-                continue;
+        }
+        // outra fase depois do início, sem a fase de chegada: a etapa fica aberta, limitada até aqui
+        foreach ($aberta[$sep] ?? [] as $inicio => $x) {
+            if (!$fechou && $fase !== $inicio && $x['limite'] === null) {
+                $aberta[$sep][$inicio]['limite'] = (string) $h['datahora'];
             }
-            [$placa, $motivo] = tel01PlacaPorHorario($pdo, $iniTs, $fimTs, (string) $h0['usuario']);
-            $out[] = [
-                'id' => -($sep * 10 + $k), 'sepultamento_id' => $sep, 'tipo' => $tipo,
-                'agente' => (string) $h0['usuario'], 'falecido' => (string) ($h0['falecido'] ?? ''),
-                'placa' => $placa, 'veiculo_nome' => $placa !== '' ? '' : 'Não identificado',
-                'inicio_ts' => $iniTs, 'fim_ts' => $fimTs, 'pontos_json' => null, 'distancia_km' => null,
-                'motivo' => $motivo, 'origem_etapa' => 'historico',
-            ];
+        }
+        if (isset(TEL01_PARES_FASE[$fase])) {
+            $aberta[$sep][$fase] = ['h' => $h, 'limite' => null]; // vale o último início antes do fim
+        }
+    }
+    foreach ($aberta as $porInicio) {
+        foreach ($porInicio as $x) {
+            $montar($x['h'], null, $x['limite']);
+        }
+    }
+    foreach (tel01RetornosDerivados($pdo, $out, $recolhidos) as $r) {
+        if ($sepIds || ($r['fim_ts'] >= $ini && $r['inicio_ts'] <= $fim)) {
+            $out[] = $r;
         }
     }
     return $out;
@@ -623,13 +863,14 @@ function tel01Veiculo(string $placa, array $cons = []): array
     ];
 }
 
-/** Painel do período: percorre as posições de cada placa uma vez e soma tudo. */
-function tel01Resumo(PDO $pdo, string $de, string $ate): array
+/** Etapas de deslocamento que tocam o período (app + histórico de fases) e as janelas de cada placa, em ordem. */
+function tel01CarregarEtapas(PDO $pdo, string $ini, string $fim): array
 {
-    $ini = $de . ' 00:00:00';
-    $fim = $ate . ' 23:59:59';
-    $zero = fn() => ['remocao' => 0.0, 'para_velorio' => 0.0, 'para_sepultamento' => 0.0, 'fora' => 0.0];
-
+    static $cache = [];
+    $chave = $ini . '|' . $fim;
+    if (isset($cache[$chave])) {
+        return $cache[$chave];
+    }
     // Etapas dos atendimentos que tocam o período
     $st = $pdo->prepare('SELECT id, sepultamento_id, tipo, agente, falecido, placa, veiculo_nome, inicio_ts, fim_ts
                          FROM telemetria WHERE inicio_ts IS NOT NULL AND fim_ts IS NOT NULL
@@ -665,7 +906,7 @@ function tel01Resumo(PDO $pdo, string $de, string $ate): array
             'inicio' => $r['inicio_ts'], 'fim' => $r['fim_ts'],
             'a' => strtotime($r['inicio_ts']), 'b' => strtotime($r['fim_ts']),
             'km' => 0.0, 'mot' => [], 'mov_seg' => 0, 'vmax' => 0,
-            'motivo' => $r['motivo'] ?? null, 'origem_etapa' => $r['origem_etapa'] ?? 'app',
+            'motivo' => $r['motivo'] ?? null, 'origem_etapa' => $r['origem_etapa'] ?? 'app', 'ajuste' => $r['ajuste'] ?? null,
         ];
         if ($placa !== '') {
             $janelasPorPlaca[$placa][] = $id;
@@ -675,6 +916,232 @@ function tel01Resumo(PDO $pdo, string $de, string $ate): array
         usort($jl, fn($x, $y) => $etapas[$x]['a'] <=> $etapas[$y]['a']);
     }
     unset($jl);
+    return $cache[$chave] = [$etapas, $janelasPorPlaca];
+}
+
+/** Distância entre duas posições seguidas (hodômetro; sem ele, GPS), já sem saltos impossíveis. */
+function tel01Dist(array $ant, array $p, int $dt): float
+{
+    $lim = $dt / 3600 * 200 + 0.5;
+    $d = null;
+    if ($p['hod'] !== null && $ant['hod'] !== null && (int) $p['hod'] > 0 && (int) $ant['hod'] > 0) {
+        $d = ((int) $p['hod'] - (int) $ant['hod']) / 1000;
+        if ($d < 0 || $d > $lim) {
+            $d = null;
+        }
+    }
+    if ($d === null && $p['lat'] !== null && $ant['lat'] !== null && (int) ($p['gps'] ?? 1) !== 0 && (int) ($ant['gps'] ?? 1) !== 0) {
+        $d = tel01Hav((float) $ant['lat'], (float) $ant['lng'], (float) $p['lat'], (float) $p['lng']);
+        if ($d > $lim || $d < 0.02) {
+            $d = 0.0;
+        }
+    }
+    return (float) ($d ?? 0);
+}
+
+/**
+ * 02/12/2026: modal do motorista. Só lê os veículos em que o cartão dele apareceu no período (rápido).
+ * Viagem = da ignição ligada até desligar (ou 15 min sem posição); dividida nas janelas das etapas.
+ * Etapa é dele quando o cartão dele rodou mais na etapa; etapa sem cartão vale para quem iniciou a fase.
+ */
+function tel01Motorista(PDO $pdo, string $nome, string $de, string $ate): array
+{
+    $ini = $de . ' 00:00:00';
+    $fim = $ate . ' 23:59:59';
+    $semCartao = mb_strtolower($nome, 'UTF-8') === 'sem cartão';
+    $alvo = $semCartao ? 'Sem cartão' : tel01Nome($nome);
+    [$etapas, $janelasPorPlaca] = tel01CarregarEtapas($pdo, $ini, $fim);
+    $cons = tel01Consumo($pdo);
+
+    $stPl = $pdo->prepare($semCartao
+        ? "SELECT DISTINCT placa FROM tel_posicao WHERE dh BETWEEN :ini AND :fim AND ign = 1 AND (motorista IS NULL OR motorista = '')"
+        : 'SELECT DISTINCT placa FROM tel_posicao WHERE dh BETWEEN :ini AND :fim AND UPPER(motorista) = UPPER(:m)');
+    $par = [':ini' => $ini, ':fim' => $fim];
+    if (!$semCartao) {
+        $par[':m'] = $nome;
+    }
+    $stPl->execute($par);
+    $placas = array_column($stPl->fetchAll(), 'placa');
+
+    $stP = $pdo->prepare('SELECT dh, lat, lng, vel, ign, gps, hod, motorista, local FROM tel_posicao
+                          WHERE placa = :p AND dh BETWEEN :ini AND :fim ORDER BY dh');
+    $kmEtapaMot = [];   // etapa => [motorista => km]
+    $fora = [];
+    foreach ($placas as $placa) {
+        $info = tel01Veiculo($placa, $cons);
+        $jan = $janelasPorPlaca[$placa] ?? [];
+        $ji = 0;
+        $stP->execute([':p' => $placa, ':ini' => $ini, ':fim' => $fim]);
+        $ant = null;
+        $vg = null; // viagem aberta
+        $seg = null; // trecho fora de atendimento aberto
+        $fecharSeg = function () use (&$seg, &$fora, $info, $alvo) {
+            if ($seg && $seg['mot'] === $alvo && $seg['km'] >= 0.5) {
+                $dur = max(0, $seg['tb'] - $seg['ta']);
+                $fora[] = [
+                    'placa' => $info['placa'], 'veiculo' => $info['nome'],
+                    'inicio' => date('Y-m-d H:i:s', $seg['ta']), 'fim' => date('Y-m-d H:i:s', $seg['tb']),
+                    'km' => round($seg['km'], 1), 'duracao_seg' => $dur, 'mov_seg' => min($dur, $seg['mov']),
+                    'vmax' => $seg['vmax'] ?: null, 'de' => $seg['de'], 'para' => $seg['para'], 'custo' => $info['rs_km'] ? round($seg['km'] * $info['rs_km'], 2) : 0,
+                ];
+            }
+            $seg = null;
+        };
+        foreach ($stP->fetchAll() as $p) {
+            $t = strtotime($p['dh']);
+            $vel = $p['vel'] !== null ? (int) $p['vel'] : 0;
+            $card = tel01Nome((string) ($p['motorista'] ?? ''));
+            while ($ji < count($jan) && $etapas[$jan[$ji]]['b'] < $t) {
+                $ji++;
+            }
+            $etapaId = null;
+            for ($k = $ji; $k < count($jan) && $etapas[$jan[$k]]['a'] <= $t; $k++) {
+                if ($etapas[$jan[$k]]['b'] >= $t) {
+                    $etapaId = $jan[$k];
+                    break;
+                }
+            }
+            $dt = $ant ? max(1, $t - $ant['t']) : 0;
+            $novaViagem = !$ant || ((int) $ant['ign'] !== 1 && (int) $p['ign'] === 1) || $dt > 900;
+            if ($novaViagem) {
+                $fecharSeg();
+                $vg = ['mot' => $card !== '' ? $card : null];
+            } elseif ($vg && $vg['mot'] === null && $card !== '') {
+                $vg['mot'] = $card;
+                if ($seg) {
+                    $seg['mot'] = $card;
+                }
+            }
+            $motViagem = $vg['mot'] ?? 'Sem cartão';
+            $d = ($ant && !$novaViagem) ? tel01Dist($ant, $p, $dt) : 0.0;
+            if ($etapaId) {
+                $fecharSeg();
+                if ($d > 0) {
+                    $kmEtapaMot[$etapaId][$motViagem] = ($kmEtapaMot[$etapaId][$motViagem] ?? 0) + $d;
+                }
+            } elseif ((int) $p['ign'] === 1 || $d > 0) {
+                if (!$seg) {
+                    $seg = ['mot' => $motViagem, 'ta' => $ant && !$novaViagem ? $ant['t'] : $t, 'tb' => $t, 'km' => 0.0, 'mov' => 0, 'vmax' => 0,
+                        'de' => (string) ($ant && !$novaViagem ? $ant['local'] : $p['local']), 'para' => (string) $p['local']];
+                }
+                $seg['mot'] = $motViagem;
+                $seg['tb'] = $t;
+                $seg['km'] += $d;
+                $seg['para'] = (string) $p['local'];
+                if ($ant && !$novaViagem && $dt <= 900 && ($vel > 3 || (int) ($ant['vel'] ?? 0) > 3)) {
+                    $seg['mov'] += $dt;
+                }
+                if ($vel <= 200 && $vel > $seg['vmax']) {
+                    $seg['vmax'] = $vel;
+                }
+            }
+            if ((int) $p['ign'] !== 1 && $seg) {
+                $fecharSeg(); // desligou: fim do trecho
+            }
+            $ant = ['t' => $t, 'lat' => $p['lat'], 'lng' => $p['lng'], 'hod' => $p['hod'], 'ign' => $p['ign'], 'gps' => $p['gps'], 'vel' => $vel, 'local' => $p['local']];
+        }
+        $fecharSeg();
+    }
+    usort($fora, fn($a, $b) => strcmp($b['inicio'], $a['inicio']));
+
+    // etapas do motorista
+    $primeiro = explode(' ', tel01SemAcento($alvo))[0] ?? '';
+    $lista = [];
+    foreach ($etapas as $id => $e) {
+        $kms = $kmEtapaMot[$id] ?? [];
+        arsort($kms);
+        $dono = $kms ? (string) array_key_first($kms) : null;
+        if ($dono === null && $e['placa'] !== '' && in_array($e['placa'], $placas, true)) {
+            $dono = null; // veículo dele, mas sem km na etapa: decide pelo agente abaixo
+        }
+        $porAgente = $dono === null && $primeiro !== '' && strpos(tel01SemAcento((string) $e['agente']), $primeiro) === 0;
+        if ($dono !== $alvo && !$porAgente) {
+            continue;
+        }
+        $info = $e['placa'] !== '' ? tel01Veiculo($e['placa'], $cons) : null;
+        $km = round(array_sum($kms), 1);
+        $lista[] = [
+            'id' => $id, 'sepultamento_id' => $e['sepultamento_id'], 'falecido' => $e['falecido'], 'tipo' => $e['tipo'],
+            'inicio' => $e['inicio'], 'fim' => $e['fim'], 'duracao_seg' => max(0, $e['b'] - $e['a']), 'km' => $km,
+            'veiculo' => $info ? $info['nome'] : ($e['veiculo_nome'] ?: 'Não identificado'), 'placa' => $info ? $info['placa'] : null,
+            'pelo' => $dono === $alvo ? 'cartao' : 'agente', 'custo' => $info && $info['rs_km'] ? round($km * $info['rs_km'], 2) : 0,
+            'ajuste' => $e['ajuste'] ?? null,
+        ];
+    }
+    usort($lista, fn($a, $b) => strcmp($b['inicio'], $a['inicio']));
+
+    // resumo por dia (fora de atendimento)
+    $dias = [];
+    foreach ($fora as $f) {
+        $dia = substr($f['inicio'], 0, 10);
+        $dias[$dia] = $dias[$dia] ?? ['dia' => $dia, 'viagens' => 0, 'km' => 0.0, 'duracao_seg' => 0];
+        $dias[$dia]['viagens']++;
+        $dias[$dia]['km'] = round($dias[$dia]['km'] + $f['km'], 1);
+        $dias[$dia]['duracao_seg'] += $f['duracao_seg'];
+    }
+    krsort($dias);
+    return ['motorista' => $alvo, 'etapas' => $lista, 'fora' => $fora, 'dias' => array_values($dias)];
+}
+
+/** 02/12/2026: rota de um trecho qualquer (viagem fora de atendimento), pelas posições do rastreador. */
+function tel01Trecho(PDO $pdo, string $placa, string $ini, string $fim): array
+{
+    $placa = tel01Placa($placa);
+    $st = $pdo->prepare('SELECT dh, lat, lng, vel, gps, hod, motorista, local FROM tel_posicao WHERE placa = :p AND dh BETWEEN :ini AND :fim ORDER BY dh');
+    $st->execute([':p' => $placa, ':ini' => $ini, ':fim' => $fim]);
+    $pts = [];
+    $hIni = null;
+    $hFim = null;
+    $mov = 0;
+    $antT = null;
+    $antV = 0;
+    $mots = [];
+    $vmax = 0;
+    foreach ($st->fetchAll() as $p) {
+        $t = strtotime($p['dh']);
+        if ($p['hod'] !== null && (int) $p['hod'] > 0) {
+            $hIni = $hIni ?? (int) $p['hod'];
+            $hFim = (int) $p['hod'];
+        }
+        $v = (int) ($p['vel'] ?? 0);
+        if ($antT && $t - $antT <= 900 && ($v > 3 || $antV > 3)) {
+            $mov += $t - $antT;
+        }
+        $antT = $t;
+        $antV = $v;
+        $nm = tel01Nome((string) ($p['motorista'] ?? ''));
+        if ($nm !== '') {
+            $mots[$nm] = ($mots[$nm] ?? 0) + 1;
+        }
+        if ($p['lat'] === null || $p['lng'] === null || (int) ($p['gps'] ?? 1) === 0) {
+            continue;
+        }
+        $pts[] = ['lat' => (float) $p['lat'], 'lng' => (float) $p['lng'], 't' => $t, 'v' => $v];
+    }
+    $pts = tel01LimparPontos($pts);
+    foreach ($pts as $p) {
+        $vmax = max($vmax, (int) ($p['v'] ?? 0));
+    }
+    arsort($mots);
+    $km = ($hIni !== null && $hFim >= $hIni) ? round(($hFim - $hIni) / 1000, 1) : null;
+    $info = tel01Veiculo($placa, tel01Consumo($pdo));
+    return [[
+        'id' => 0, 'sepultamento_id' => 0, 'tipo' => 'fora', 'falecido' => '', 'agente' => '',
+        'veiculo' => $info['nome'], 'placa' => $info['placa'], 'inicio' => $ini, 'fim' => $fim,
+        'km' => $km, 'vmax' => $vmax ?: null, 'origem' => $pts ? 'rastreador' : 'sem_dados', 'pontos' => $pts,
+        'motorista' => $mots ? (string) array_key_first($mots) : null,
+        'vmed' => ($km !== null && $mov >= 60) ? (int) round($km / ($mov / 3600)) : null, 'mov_seg' => $mov, 'motivo' => null,
+    ]];
+}
+
+/** Painel do período: percorre as posições de cada placa uma vez e soma tudo. */
+function tel01Resumo(PDO $pdo, string $de, string $ate): array
+{
+    $ini = $de . ' 00:00:00';
+    $fim = $ate . ' 23:59:59';
+    $zero = fn() => ['remocao' => 0.0, 'para_velorio' => 0.0, 'para_sepultamento' => 0.0, 'retorno' => 0.0, 'fora' => 0.0];
+
+    [$etapas, $janelasPorPlaca] = tel01CarregarEtapas($pdo, $ini, $fim);
 
     $cons = tel01Consumo($pdo);
     $placas = $pdo->prepare('SELECT DISTINCT placa FROM tel_posicao WHERE dh BETWEEN :ini AND :fim');
@@ -829,7 +1296,7 @@ function tel01Resumo(PDO $pdo, string $de, string $ate): array
     $tot = ['km' => 0.0, 'km_atendimento' => 0.0, 'km_fora' => 0.0, 'custo' => 0.0, 'custo_atendimento' => 0.0, 'custo_fora' => 0.0, 'km_cartao' => 0.0];
     $saidaVeic = [];
     foreach ($veic as $placa => $v) {
-        $at = $v['km']['remocao'] + $v['km']['para_velorio'] + $v['km']['para_sepultamento'];
+        $at = $v['km']['remocao'] + $v['km']['para_velorio'] + $v['km']['para_sepultamento'] + $v['km']['retorno'];
         $rk = (float) ($v['rs_km'] ?? 0);
         $v['km'] = array_map(fn($x) => round($x, 1), $v['km']);
         $v['km_total'] = round($v['km_total'], 1);
@@ -851,7 +1318,7 @@ function tel01Resumo(PDO $pdo, string $de, string $ate): array
     foreach ($mot as $m) {
         $m['km'] = array_map(fn($x) => round($x, 1), $m['km']);
         $m['km_total'] = round(array_sum($m['km']), 1);
-        $m['km_atendimento'] = round($m['km']['remocao'] + $m['km']['para_velorio'] + $m['km']['para_sepultamento'], 1);
+        $m['km_atendimento'] = round($m['km']['remocao'] + $m['km']['para_velorio'] + $m['km']['para_sepultamento'] + $m['km']['retorno'], 1);
         $vs = array_values(array_map(function ($x) {
             $x['km'] = round($x['km'], 1);
             $x['km_atendimento'] = round($x['km_atendimento'], 1);
@@ -935,7 +1402,7 @@ function tel01Resumo(PDO $pdo, string $de, string $ate): array
             'motorista' => $e['mot'] ? (string) array_key_first($e['mot']) : null, 'agente' => $e['agente'],
             'sem_rastreador' => $info === null, 'custo' => round($custo, 2),
             'motivo' => $info === null ? ($e['motivo'] ?? tel01MotivoSemPlaca((string) $e['veiculo_nome'], $e['inicio'], $e['fim'])) : null,
-            'origem' => $e['origem_etapa'],
+            'origem' => $e['origem_etapa'], 'ajuste' => $e['ajuste'],
         ];
         $a['mov_seg'] += $mov;
         $a['parado_seg'] += $info ? $dur - $mov : 0;
@@ -1111,7 +1578,7 @@ function tel01Rota(PDO $pdo, array $ids): array
             'falecido' => tel01Nome((string) $r['falecido']), 'agente' => tel01Nome((string) $r['agente']),
             'veiculo' => $info ? $info['nome'] : ((string) $r['veiculo_nome'] ?: 'Outra empresa'), 'placa' => $info ? $info['placa'] : null,
             'inicio' => $r['inicio_ts'], 'fim' => $r['fim_ts'], 'km' => $km, 'vmax' => $vmax ?: null, 'origem' => $origem, 'pontos' => $pts,
-            'motorista' => $mots ? (string) array_key_first($mots) : null, 'vmed' => $vmed, 'mov_seg' => $movSeg,
+            'motorista' => $mots ? (string) array_key_first($mots) : null, 'vmed' => $vmed, 'mov_seg' => $movSeg, 'ajuste' => $r['ajuste'] ?? null,
             'motivo' => $info === null ? ($r['motivo'] ?? tel01MotivoSemPlaca((string) $r['veiculo_nome'], $r['inicio_ts'], $r['fim_ts'])) : null,
         ];
     }
@@ -1199,6 +1666,28 @@ try {
     if ($acao === 'sincronizar' && $metodo === 'POST') {
         set_time_limit(90);
         finResp(false, 'ok', tel01Sincronizar($pdo, 4, 40));
+    }
+
+    if ($acao === 'motorista' && $metodo === 'GET') {
+        $de = (string) ($_GET['de'] ?? '');
+        $ate = (string) ($_GET['ate'] ?? '');
+        $nome = trim((string) ($_GET['nome'] ?? ''));
+        if ($nome === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $de) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $ate) || $de > $ate
+            || (strtotime($ate) - strtotime($de)) > 92 * 86400) {
+            finResp(true, 'Informe o motorista e um período de até 3 meses.', null, 400);
+        }
+        set_time_limit(90);
+        finResp(false, 'ok', tel01Motorista($pdo, $nome, $de, $ate));
+    }
+
+    if ($acao === 'trecho' && $metodo === 'GET') {
+        $ini = (string) ($_GET['ini'] ?? '');
+        $fim = (string) ($_GET['fim'] ?? '');
+        $re = '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/';
+        if (!preg_match($re, $ini) || !preg_match($re, $fim) || $ini > $fim || (strtotime($fim) - strtotime($ini)) > 2 * 86400) {
+            finResp(true, 'Trecho inválido.', null, 400);
+        }
+        finResp(false, 'ok', tel01Trecho($pdo, (string) ($_GET['placa'] ?? ''), $ini, $fim));
     }
 
     if ($acao === 'rota' && $metodo === 'GET') {
