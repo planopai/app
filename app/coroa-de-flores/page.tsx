@@ -209,9 +209,6 @@ type ResumoTiposCoroas = {
     artificiais: number;
     nao_classificadas: number;
     total_coroas: number;
-    /** 03/12/2026: coroas naturais confeccionadas (finalizadas) no filtro e quem confeccionou */
-    naturais_confeccionadas?: number;
-    confeccao_por?: { nome: string; qtd: number }[];
 };
 
 type ManualListResponse = {
@@ -2286,12 +2283,6 @@ export default function Page() {
                 artificiais: Math.max(0, Number(stats.artificiais) || 0),
                 nao_classificadas: Math.max(0, Number(stats.nao_classificadas) || 0),
                 total_coroas: Math.max(0, Number(stats.total_coroas) || 0),
-                ...(stats.naturais_confeccionadas != null ? {
-                    naturais_confeccionadas: Math.max(0, Number(stats.naturais_confeccionadas) || 0),
-                    confeccao_por: Array.isArray(stats.confeccao_por)
-                        ? stats.confeccao_por.map((p: any) => ({ nome: String(p?.nome || "Não informado"), qtd: Math.max(0, Number(p?.qtd) || 0) }))
-                        : [],
-                } : {}),
             } : null);
         } catch (e: any) {
             if (e?.name === "AbortError") return;
@@ -3863,36 +3854,6 @@ export default function Page() {
                                     </div>
                                 ))}
                             </div>
-                            {/* 03/12/2026: naturais confeccionadas e quem confeccionou (mesmo filtro) */}
-                            {!manualLoading && resumoTiposHistorico?.naturais_confeccionadas != null && (
-                                <div className="mt-3 rounded-md border bg-background px-3 py-2">
-                                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                        <div className="text-xs text-muted-foreground">Naturais confeccionadas · quem confeccionou</div>
-                                        <div className="text-sm">
-                                            Total: <b className="tabular-nums text-emerald-700 dark:text-emerald-400">{resumoTiposHistorico.naturais_confeccionadas.toLocaleString("pt-BR")}</b>
-                                        </div>
-                                    </div>
-                                    {(resumoTiposHistorico.confeccao_por || []).length > 0 ? (
-                                        <ul className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
-                                            {(resumoTiposHistorico.confeccao_por || []).map((p) => {
-                                                const total = resumoTiposHistorico.naturais_confeccionadas || 0;
-                                                const pct = total ? Math.round((p.qtd / total) * 100) : 0;
-                                                return (
-                                                    <li key={p.nome} className="flex items-center gap-2 text-sm">
-                                                        <span className="min-w-0 flex-1 truncate">{p.nome}</span>
-                                                        <span className="relative hidden h-2 w-20 overflow-hidden rounded-full bg-muted sm:block" aria-hidden="true">
-                                                            <span className="absolute inset-y-0 left-0 rounded-full bg-emerald-600" style={{ width: `${pct}%` }} />
-                                                        </span>
-                                                        <b className="w-10 text-right tabular-nums">{p.qtd.toLocaleString("pt-BR")}</b>
-                                                    </li>
-                                                );
-                                            })}
-                                        </ul>
-                                    ) : (
-                                        <p className="mt-1 text-xs text-muted-foreground">Nenhuma coroa natural confeccionada neste filtro.</p>
-                                    )}
-                                </div>
-                            )}
                             <p className="mt-2 text-xs text-muted-foreground">
                                 Resumo calculado nos registros do PAI com os filtros aplicados, inclusive em outras páginas.
                                 Pedidos exclusivos do WooCommerce que não estão registrados no PAI não são classificados nem somados.
