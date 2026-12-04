@@ -2502,7 +2502,7 @@ function Cartoes({ onFechar, avisar }: { onFechar: () => void; avisar: (m: strin
                             />
                             {sub === 'vendas' ? (
                                 <Tabela
-                                    cab={['Data', 'Hora', 'Máquina / site', 'NSU', 'Cartão', 'Bruto', 'Taxa', 'Líquido', 'Previsão', 'Situação', '']}
+                                    cab={['Data', 'Hora', 'Máquina / site', 'NSU', 'Cartão', 'Bruto', 'Taxa', 'Líquido', 'Previsão', 'Situação', 'OS / título', '']}
                                     num={[5, 6, 7]}
                                     linhas={conf.vendas.map((v: any) => [
                                         dataBR(v.data),
@@ -2516,6 +2516,9 @@ function Cartoes({ onFechar, avisar }: { onFechar: () => void; avisar: (m: strin
                                         dataBR(v.previsao),
                                         <span key="s" className={`${SELO} ${v.situacao === 'CASADA' ? S_OK : v.situacao === 'DIVERGENTE' ? S_RUIM : S_AVISO}`}>
                                             {v.situacao === 'CASADA' ? 'Conferida' : v.situacao === 'DIVERGENTE' ? 'Diferença' : 'Só na Cielo'}
+                                        </span>,
+                                        <span key="t" className="line-clamp-2 min-w-[160px]" title={v.titulo || ''}>
+                                            {v.titulo || '—'}
                                         </span>,
                                         v.situacao === 'SO_CIELO' ? (
                                             <button key="b" type="button" className={BTN_PEQ} onClick={() => (setLigar(v.id), setSub('so_sistema'))}>
