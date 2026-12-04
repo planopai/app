@@ -103,7 +103,10 @@ export default function ModeloCampos({ modelo, conversaId, telefone, params, onP
     }
 
     if (modelo.parametros <= 0) return null;
-    const campo = `${compacto ? "h-10" : "h-12"} w-full rounded-xl border border-[#E1E5EC] bg-[#F6F8FB] px-3 text-[15px] outline-none dark:border-white/12 dark:bg-[#1C2334]`;
+    // 04/12/2026: a largura fica fora da base — antes o select de origem herdava w-full, espremia o campo de texto e,
+    // no celular, tocar no campo abria a lista de origens (o nome virava "Valor em aberto")
+    const campoBase = `${compacto ? "h-10" : "h-12"} rounded-xl border border-[#E1E5EC] bg-[#F6F8FB] px-3 text-[15px] outline-none dark:border-white/12 dark:bg-[#1C2334]`;
+    const campo = `${campoBase} w-full`;
     const mudar = (i: number, v: string) => onParams(Array.from({ length: modelo.parametros }, (_, j) => (j === i ? v : params[j] || "")));
     // 24/11/2026: com os nomes dos campos (catálogo), cada campo mostra o nome e se veio do sistema ou é para digitar;
     // a escolha da origem do dado fica só para quem configura o Messenger
@@ -122,9 +125,9 @@ export default function ModeloCampos({ modelo, conversaId, telefone, params, onP
                                 <span className={`text-[11.5px] font-extrabold ${veio ? "text-[#3E5208] dark:text-[#DCEBAA]" : "text-[#8A6A00] dark:text-[#F2CB3F]"}`}>{veio ? "automático" : auto ? "sem dado, digite" : "digitar"}</span>
                             </div>
                             <div className="flex gap-2">
-                                <input id={`modelo-campo-${i}`} className={`${campo} ${vazio ? "border-[#F2CB3F] dark:border-[#F2CB3F]/70" : ""}`} value={params[i] || ""} onChange={(e) => mudar(i, e.target.value)} placeholder="Digite" />
+                                <input id={`modelo-campo-${i}`} className={`${campoBase} min-w-0 flex-1 ${vazio ? "border-[#F2CB3F] dark:border-[#F2CB3F]/70" : ""}`} value={params[i] || ""} onChange={(e) => mudar(i, e.target.value)} placeholder="Digite" />
                                 {m?.pode_configurar && (
-                                    <select className={`${campo} w-[150px] flex-none text-[12.5px]`} value={fontes[i] || "livre"} onChange={(e) => trocarFonte(i, e.target.value)} aria-label={`Origem do dado de ${rotulos[i]}`} title="Origem do dado (só quem configura o Messenger vê)">
+                                    <select className={`${campoBase} w-[118px] flex-none px-2 text-[12px] sm:w-[150px]`} value={fontes[i] || "livre"} onChange={(e) => trocarFonte(i, e.target.value)} aria-label={`Origem do dado de ${rotulos[i]}`} title="Origem do dado (só quem configura o Messenger vê)">
                                         {Object.entries(m?.fontes || { livre: "Digitar na hora" }).map(([k, n]) => <option key={k} value={k}>{n}</option>)}
                                     </select>
                                 )}
