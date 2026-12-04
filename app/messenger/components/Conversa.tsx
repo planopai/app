@@ -1262,6 +1262,21 @@ export default function JanelaConversa(props: {
     const canalNovo = externo && c.canal !== "whatsapp" ? CANAIS_CLIENTE[c.canal] : undefined;
     const nomeCanal = rotaApp ? "App do Associado" : c.canal === "site" ? "chat do site" : canalNovo ? canalNovo[0] : "WhatsApp";
     const janelaFechada = externo && !janelaAberta;
+    // 04/12/2026: depois de um modelo enviado pela equipe, os motivos somem e fica só o aviso de aguardar a resposta.
+    // Volta ao normal quando o cliente escreve (a janela abre) ou depois de 24 h sem resposta (aí os motivos voltam).
+    let modeloAguardando: { hora: string } | null = null;
+    if (janelaFechada && !canalNovo) {
+        for (let i = mensagens.length - 1; i >= 0; i--) {
+            const m = mensagens[i];
+            if (m.autor_tipo === "contato") break;
+            if ((m.tipo as string) !== "modelo" || m.autor_tipo !== "usuario" || m.apagada || m._falhaLocal || m.status_envio === "falhou") continue;
+            const quando = new Date(m.criado_em).getTime();
+            if (Date.now() - quando < 24 * 3600000) modeloAguardando = { hora: new Date(quando).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) };
+            break;
+        }
+    }
+    const primeiroNome = (c.titulo || "").trim().split(/\s+/)[0] || "";
+    const nomeCliente = primeiroNome ? primeiroNome.charAt(0).toUpperCase() + primeiroNome.slice(1).toLowerCase() : "o cliente";
     const enviar = () => {
         const t = texto.trim();
         if (!t) return;
@@ -1630,6 +1645,14 @@ export default function JanelaConversa(props: {
                 <div className="border-t border-[#E3E8F0] bg-white p-3 dark:border-white/12 dark:bg-[#232B3F]">
                     {canalNovo ? (
                         <div className="flex items-center gap-2 text-sm font-bold text-[#4A5468] dark:text-[#AEB9CF]"><Icone nome="lock" className="h-[18px] w-[18px] flex-none" />O prazo para responder pelo {nomeCanal} terminou. Se a pessoa informou o celular, continue pelo WhatsApp (Nova conversa).</div>
+                    ) : modeloAguardando ? (
+                        <div className="flex items-center gap-3 rounded-2xl border border-[#D7E3F1] bg-[#F3F7FC] p-3.5 dark:border-white/12 dark:bg-[#1C2334]">
+                            <span className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-[#313C55] text-[18px] dark:bg-[#3D6A99]" aria-hidden>⏳</span>
+                            <div className="min-w-0">
+                                <div className="text-[14.5px] font-extrabold text-[#313C55] dark:text-[#E6ECF5]">Aguardando a resposta do cliente</div>
+                                <div className="mt-0.5 text-[12.5px] text-[#4A5468] dark:text-[#AEB9CF]">Modelo enviado às {modeloAguardando.hora}. Quando {nomeCliente} responder, o campo de mensagem é liberado.</div>
+                            </div>
+                        </div>
                     ) : (
                         <EscolherModelo onEnviar={props.onEnviarModelo} conversaId={c.id} />
                     )}
