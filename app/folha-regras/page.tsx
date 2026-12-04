@@ -177,7 +177,10 @@ const TIPOS: Record<string, { nome: string; desc: string; selo: string; campos: 
                     ['MANUAL', 'Lançamento manual'],
                 ],
             },
-            { k: 'valor_unidade', rotulo: 'Valor por unidade', tipo: 'valor', mostrar: (p) => !!p.origem && !ehViagem(p) },
+            { k: 'valor_unidade', rotulo: (p) => (p.origem === 'CONSERVACAO_OS' ? 'Tanatopraxia simples' : 'Valor por unidade'), tipo: 'valor', mostrar: (p) => !!p.origem && !ehViagem(p) },
+            // 04/12/2026: valor por procedimento da tanatopraxia (vazio = mesmo valor da simples / reconstituição não paga)
+            { k: 'valor_avancada', rotulo: 'Tanatopraxia avançada e embalsamamento', tipo: 'valor', mostrar: (p) => p.origem === 'CONSERVACAO_OS' },
+            { k: 'valor_reconstituicao', rotulo: 'Reconstituição facial (soma ao procedimento)', tipo: 'valor', mostrar: (p) => p.origem === 'CONSERVACAO_OS' },
             { k: 'teto', rotulo: 'Teto no mês (opcional)', tipo: 'valor', mostrar: (p) => !!p.origem && !ehViagem(p) },
             { k: 'os_cancelada', rotulo: 'OS cancelada ou refeita', tipo: 'opcoes', opcoes: [['NAO_CONTA', 'Não conta'], ['CONTA', 'Conta']], mostrar: (p) => p.origem === 'CONSERVACAO_OS' || p.origem === 'REMOCAO_OS' },
             { k: 'forma', rotulo: 'Forma de cálculo', tipo: 'opcoes', opcoes: [['VALOR_FIXO', 'Valor fixo por viagem'], ['PERCENTUAL_TRANSLADO', '% sobre o translado da OS']], mostrar: ehViagem },
@@ -196,7 +199,7 @@ const TIPOS: Record<string, { nome: string; desc: string; selo: string; campos: 
             ehViagem(p) && (!p.forma || p.valor === '' || p.valor == null)
                 ? 'Forma ou valor ainda a confirmar: pode salvar assim. Enquanto estiver vazio, a folha avisa e não calcula as viagens.'
                 : p.origem === 'CONSERVACAO_OS'
-                  ? 'Conta as OS do mês em que ele está registrado como técnico da tanatopraxia.'
+                  ? 'Conta as OS do mês anterior ao da folha (a folha de dezembro paga as de novembro) em que ele está registrado como técnico da tanatopraxia. Cada uma vale pelo valor desta regra na data em que foi feita: para mudar os valores, crie uma nova versão a partir do 1º dia do mês em que eles começam a valer.'
                   : p.origem === 'COROA_NATURAL_PRONTA'
                     ? 'Conta as coroas naturais em que ele deu o comando "Coroa Pronta" na lista de produção, no mês (pedidos cancelados não contam).'
                     : null,
@@ -295,6 +298,11 @@ function resumo(r: { tipo: string; parametros: Params }): { valor: string; como:
                 return {
                     valor: aConfirmar(r) ? 'A confirmar' : p.forma === 'PERCENTUAL_TRANSLADO' ? `${numBR(p.valor)}% do translado` : `${brl(p.valor)} por viagem`,
                     como: `Viagens a outros municípios · ${pag}`,
+                };
+            if (p.origem === 'CONSERVACAO_OS' && ((p.valor_avancada ?? '') !== '' || (p.valor_reconstituicao ?? '') !== ''))
+                return {
+                    valor: `Simples ${brl(p.valor_unidade)} · Avançada ${brl((p.valor_avancada ?? '') !== '' ? p.valor_avancada : p.valor_unidade)}${(p.valor_reconstituicao ?? '') !== '' ? ` · Reconstituição + ${brl(p.valor_reconstituicao)}` : ''}`,
+                    como: `Tanatopraxia nas OS do mês anterior${p.teto ? ` · teto ${brl(p.teto)}` : ''} · ${pag}`,
                 };
             return { valor: `${brl(p.valor_unidade)} por ${ROT_ORIGEM[p.origem] || 'unidade'}`, como: `${TIPOS.QUANTIDADE.campos[0].opcoes!.find((o) => o[0] === p.origem)?.[1] || ''}${p.teto ? ` · teto ${brl(p.teto)}` : ''} · ${pag}` };
         case 'COMISSAO_FATURAMENTO':

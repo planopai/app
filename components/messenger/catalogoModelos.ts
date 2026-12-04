@@ -6,7 +6,7 @@
  */
 
 export type TemaModelo = { id: string; nome: string; desc: string; marketing?: boolean };
-export type InfoModelo = { tema: string; titulo: string; desc: string; campos?: string[] };
+export type InfoModelo = { tema: string; titulo: string; desc: string; campos?: string[]; oculto?: boolean };
 
 export const TEMAS_MODELO: TemaModelo[] = [
     { id: "pagamento", nome: "Cobrança e pagamento", desc: "Mensalidade em aberto, Pix, comprovante, acordo" },
@@ -48,7 +48,9 @@ export const CATALOGO_MODELOS: Record<string, InfoModelo> = {
     remocao_ambulancia_confirmar: { tema: "servicos", titulo: "Confirmar remoção", desc: "Confirma a remoção em ambulância agendada", campos: ["Nome", "Quem envia", "Paciente", "Data e hora"] },
     // vendas e relacionamento (marketing)
     venda_retorno_planos: { tema: "vendas", titulo: "Retorno sobre os planos", desc: "Para quem pediu informação de plano", campos: ["Nome", "Quem envia"] },
-    sorteio_contemplado: { tema: "vendas", titulo: "Contemplado no sorteio", desc: "Avisa o ganhador e como retirar o prêmio", campos: ["Nome", "Quem envia", "Sorteio de", "Prêmio"] },
+    // 04/12/2026: aviso do sorteio como utilidade (ligado ao contrato) no lugar do antigo, que era marketing
+    sorteio_resultado_contrato: { tema: "vendas", titulo: "Contemplado no sorteio", desc: "Avisa o contrato sorteado, o prêmio e como retirar", campos: ["Nome", "Contrato", "Sorteio de", "Prêmio"] },
+    sorteio_contemplado: { tema: "vendas", titulo: "Contemplado no sorteio (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia", "Sorteio de", "Prêmio"], oculto: true },
     reativacao_plano: { tema: "vendas", titulo: "Reativar plano", desc: "Convida a reativar um plano inativo", campos: ["Nome", "Quem envia"] },
     // modelos antigos de contato geral
     contato_atendimento: { tema: "outros", titulo: "Contato do atendimento", desc: "Abertura geral de conversa" },
@@ -61,6 +63,11 @@ const ORDEM = Object.keys(CATALOGO_MODELOS);
 function porExtenso(nome: string): string {
     const t = nome.replace(/[_-]+/g, " ").trim();
     return t ? t[0].toUpperCase() + t.slice(1) : nome;
+}
+
+/** Modelos aprovados que não aparecem mais na escolha (substituídos por outro). */
+export function modeloOculto(nome: string): boolean {
+    return !!CATALOGO_MODELOS[nome]?.oculto;
 }
 
 /** Informações de um modelo aprovado (do catálogo ou, se faltar, montadas a partir do nome). */

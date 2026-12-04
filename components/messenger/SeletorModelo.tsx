@@ -9,7 +9,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { msgGet } from "@/components/messenger/api";
 import ModeloCampos, { type ModeloMeta } from "@/components/messenger/ModeloCampos";
-import { TEMAS_MODELO, infoModelo, ordemModelo, semAcento } from "@/components/messenger/catalogoModelos";
+import { TEMAS_MODELO, infoModelo, modeloOculto, ordemModelo, semAcento } from "@/components/messenger/catalogoModelos";
 
 export type EstadoModelo = { modelo: ModeloMeta | null; params: string[]; texto: string; pronto: boolean };
 
@@ -72,7 +72,7 @@ export default function SeletorModelo({ conversaId, telefone, onEstado, compacto
 
     useEffect(() => {
         msgGet<ModeloMeta[]>("modelos")
-            .then((l) => setModelos(l.filter((m) => m.categoria !== "AUTHENTICATION").sort((a, b) => ordemModelo(a.nome) - ordemModelo(b.nome))))
+            .then((l) => setModelos(l.filter((m) => m.categoria !== "AUTHENTICATION" && !modeloOculto(m.nome)).sort((a, b) => ordemModelo(a.nome) - ordemModelo(b.nome))))
             .catch((e) => { setModelos([]); setErro(e.message); });
     }, []);
 

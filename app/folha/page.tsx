@@ -99,7 +99,7 @@ type Recolhimentos = {
 type Integracao = { id: number; origem: string; favorecido: string; descricao: string; natureza: string; natureza_unymos: string | null; valor: number; rateio: { equipe: string; valor: number }[] | null; vencimento: string | null; situacao: string; ref_externa: string | null };
 type Justificativa = { id: number; nome: string; tipo: 'ACRESCIMO' | 'DEBITO'; natureza: string };
 type Recibo = { codigo: string; nome: string; rubricas: (string | number | null)[][]; venc: number; desc: number; liq: number; base: number | null; fgts: number | null };
-type Detalhe = { contracheque: any; rubricas: { codigo: number; descricao: string; referencia: string | null; vencimento: string | null; desconto: string | null; natureza: string | null; trata_como: string | null }[]; tanatopraxias: { atendimento_id: number; falecido: string; data: string }[];
+type Detalhe = { contracheque: any; rubricas: { codigo: number; descricao: string; referencia: string | null; vencimento: string | null; desconto: string | null; natureza: string | null; trata_como: string | null }[]; tanatopraxias: { atendimento_id: number; falecido: string; data: string; procedimento?: string; reconstituicao?: boolean }[]; tanatopraxias_competencia?: string;
     coroas?: { item_id: number; pedido_id: number; data: string; falecido: string | null; modelo: string | null }[];
     vales_abertos?: { id: number; data: string; valor: string; descricao: string | null }[];
     parcelas_abertas?: { id: number; numero: number; competencia: string; valor: string; total: number }[];
@@ -1393,12 +1393,13 @@ export default function FolhaPagamentoPage() {
                                 </div>
                                 {detDados?.tanatopraxias?.length ? (
                                     <div>
-                                        <div className={`${ROTULO_SECAO} mb-1.5`}>Tanatopraxias no mês ({detDados.tanatopraxias.length})</div>
+                                        <div className={`${ROTULO_SECAO} mb-1.5`}>Tanatopraxias {detDados.tanatopraxias_competencia ? `de ${detDados.tanatopraxias_competencia.split('-').reverse().join('/')}` : 'no mês'} ({detDados.tanatopraxias.length})</div>
                                         <div className="max-h-[200px] overflow-y-auto rounded-xl border border-[#E3E8F0] dark:border-white/[0.08]">
                                             {detDados.tanatopraxias.map((t) => (
                                                 <div key={t.atendimento_id} className="flex gap-3 border-t border-[#E3E8F0] px-3 py-2 text-[13.5px] first:border-t-0 dark:border-white/[0.08]">
                                                     <span className="w-20 tabular-nums">{dataBR(t.data)}</span>
                                                     <span className="min-w-0 flex-1 break-words">{t.falecido}</span>
+                                                    <span className="text-[#5B6478] dark:text-[#AEB9CF]">{t.procedimento === 'AVANCADA' ? 'Avançada' : t.procedimento === 'EMBALSAMAMENTO' ? 'Embalsamamento' : 'Simples'}{t.reconstituicao ? ' + reconstituição' : ''}</span>
                                                     <span className="text-[#5B6478] dark:text-[#AEB9CF]">#{t.atendimento_id}</span>
                                                 </div>
                                             ))}
