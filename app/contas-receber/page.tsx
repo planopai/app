@@ -850,7 +850,7 @@ function Abas({ abas, aba, onAba }: { abas: [string, string][]; aba: string; onA
 
 function Tabela({ cab, linhas, num = [] }: { cab: string[]; linhas: React.ReactNode[][]; num?: number[] }) {
     return (
-        <div className="overflow-x-auto rounded-xl border border-[#E3E8F0] dark:border-white/[0.12]">
+        <div className="shrink-0 overflow-x-auto rounded-xl border border-[#E3E8F0] dark:border-white/[0.12]">
             <table className="w-full min-w-[640px] text-[13.5px]">
                 <thead className="bg-[#F1F4F8] text-left text-[11.5px] font-extrabold uppercase tracking-[0.05em] text-[#5B6478] dark:bg-[#1C2334] dark:text-[#AEB9CF]">
                     <tr>
@@ -2403,7 +2403,7 @@ function Cartoes({ onFechar, avisar }: { onFechar: () => void; avisar: (m: strin
                                 {lista.total.n} parcela(s) · bruto {brl(lista.total.bruto)} · taxas {brl(lista.total.taxa)} · líquido {brl(lista.total.liquido)}
                             </div>
                             {lista.agenda.length && sit === 'pendentes' ? (
-                                <div className="flex gap-2 overflow-x-auto pb-1">
+                                <div className="flex shrink-0 gap-2 overflow-x-auto pb-1">
                                     {lista.agenda.slice(0, 20).map((a: any) => (
                                         <div key={a.data} className={`shrink-0 rounded-xl border px-3 py-2 text-[13px] ${a.atrasado ? 'border-[#F4B4AE] bg-[#FDECEA] dark:bg-[#FF9C92]/10' : 'border-[#E3E8F0] dark:border-white/[0.12]'}`}>
                                             <div className="font-extrabold">{diaMes(a.data)}</div>

@@ -20,7 +20,7 @@ import { createPortal } from "react-dom";
 let travas = 0;
 let guardado: { html: string; body: string; overscroll: string } | null = null;
 
-function travarRolagem() {
+export function travarRolagem() {
     const html = document.documentElement;
     const body = document.body;
     if (travas === 0) {
@@ -31,7 +31,7 @@ function travarRolagem() {
     }
     travas++;
 }
-function liberarRolagem() {
+export function liberarRolagem() {
     travas = Math.max(0, travas - 1);
     if (travas === 0 && guardado) {
         document.documentElement.style.overflow = guardado.html;

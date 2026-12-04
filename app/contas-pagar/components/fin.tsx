@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconPlus, IconX } from '@tabler/icons-react';
 import { BOTAO_PAGINA, BOTAO_PAGINA_PRI, BOTAO_PAGINA_SEC } from '@/components/shell/ModuloHub';
+import { liberarRolagem, travarRolagem } from '@/app/acompanhamento/components/Modal';
 
 export const URL_BASE = 'https://api.planoassistencialintegrado.com.br/fin_base.php';
 export const URL_PAGAR = 'https://api.planoassistencialintegrado.com.br/fin_pagar.php';
@@ -168,6 +169,11 @@ export function Janela({
         window.addEventListener('keydown', k);
         return () => window.removeEventListener('keydown', k);
     }, [onFechar]);
+    // 04/12/2026: trava a rolagem da página de trás enquanto a janela está aberta (mesmo padrão do Modal da OS).
+    useEffect(() => {
+        travarRolagem();
+        return () => liberarRolagem();
+    }, []);
     return (
         <NoCorpo>
             <div
