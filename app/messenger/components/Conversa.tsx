@@ -144,13 +144,21 @@ function VisualizadorFoto({ fotos, inicial, titulo, eu, onFechar }: { fotos: Fot
     const [i, setI] = useState(() => Math.max(0, fotos.findIndex((f) => f.a.id === inicial)));
     const [urls, setUrls] = useState<Record<number, string>>({});
     const [falhou, setFalhou] = useState<Record<number, boolean>>({});
-    const [zoom, setZoom] = useState(false);
+    // 04/12/2026: zoom em degraus (100% = foto inteira na tela; até 400%), em vez de saltar direto para o dobro da
+    // largura da tela — num comprovante comprido o salto deixava o texto enorme. Botões − e +, clique, roda com Ctrl
+    // (ou pinça no touchpad) e pinça com dois dedos no celular; o ponto tocado fica no centro.
+    const [escala, setEscala] = useState(1);
+    const zoom = escala > 1;
+    const setZoom = (v: boolean) => setEscala(v ? 2 : 1);
+    const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+    const pinca = useRef<{ d: number; e: number } | null>(null);
     const area = useRef<HTMLDivElement>(null);
     const tira = useRef<HTMLDivElement>(null);
     const toque = useRef<{ x: number; y: number } | null>(null);
     const total = fotos.length;
     const ir = React.useCallback((d: number) => {
-        setZoom(false);
+        setEscala(1);
+        setNatural(null);
         setI((v) => Math.min(total - 1, Math.max(0, v + d)));
     }, [total]);
     // a foto atual e as vizinhas em tamanho original (as vizinhas já ficam prontas para passar)
@@ -178,6 +186,15 @@ function VisualizadorFoto({ fotos, inicial, titulo, eu, onFechar }: { fotos: Fot
     useEffect(() => {
         tira.current?.querySelector<HTMLElement>('[data-ativa="1"]')?.scrollIntoView({ block: "nearest", inline: "center" });
     }, [i]);
+    // roda com Ctrl (e pinça do touchpad): ouvinte nativo, porque o do React é passivo e não impede o zoom da página
+    const rodaRef = useRef<((e: WheelEvent) => void) | null>(null);
+    useEffect(() => {
+        const el = area.current;
+        if (!el) return;
+        const f = (e: WheelEvent) => rodaRef.current?.(e);
+        el.addEventListener("wheel", f, { passive: false });
+        return () => el.removeEventListener("wheel", f);
+    }, [i]);
     const atual = fotos[i];
     if (!atual || typeof document === "undefined") return null;
     const url = urls[atual.a.id];
@@ -189,17 +206,40 @@ function VisualizadorFoto({ fotos, inicial, titulo, eu, onFechar }: { fotos: Fot
         const r = e.currentTarget.getBoundingClientRect();
         const px = (e.clientX - r.left) / r.width;
         const py = (e.clientY - r.top) / r.height;
-        const novo = !zoom;
-        setZoom(novo);
-        if (novo) {
+        mudarEscala(zoom ? 1 : 2, px, py);
+    };
+    // largura da foto inteira na tela (100%); o zoom multiplica esta largura
+    const larguraBase = () => {
+        const el = area.current;
+        if (!el || !natural) return 0;
+        const aw = Math.max(100, el.clientWidth - 16);
+        const ah = Math.max(100, el.clientHeight - 16);
+        return natural.w * Math.min(aw / natural.w, ah / natural.h);
+    };
+    const mudarEscala = (nova: number, px?: number, py?: number) => {
+        const el = area.current;
+        const alvo = Math.round(Math.min(4, Math.max(1, nova)) * 100) / 100;
+        // ponto que fica no centro: o clicado, ou o centro do que está à vista
+        const cx = px ?? (el && el.scrollWidth ? (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth : 0.5);
+        const cy = py ?? (el && el.scrollHeight ? (el.scrollTop + el.clientHeight / 2) / el.scrollHeight : 0.5);
+        setEscala(alvo);
+        if (alvo > 1) {
             setTimeout(() => {
-                const el = area.current;
-                if (!el) return;
-                el.scrollLeft = px * el.scrollWidth - el.clientWidth / 2;
-                el.scrollTop = py * el.scrollHeight - el.clientHeight / 2;
-            }, 30);
+                const a = area.current;
+                if (!a) return;
+                a.scrollLeft = cx * a.scrollWidth - a.clientWidth / 2;
+                a.scrollTop = cy * a.scrollHeight - a.clientHeight / 2;
+            }, 20);
         }
     };
+    rodaRef.current = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return; // roda normal rola a foto; com Ctrl (ou pinça no touchpad) dá zoom
+        e.preventDefault();
+        mudarEscala(escala * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+    };
+    const DEGRAUS = [1, 1.5, 2, 3, 4];
+    const maisZoom = () => mudarEscala(DEGRAUS.find((d) => d > escala + 0.01) ?? 4);
+    const menosZoom = () => mudarEscala([...DEGRAUS].reverse().find((d) => d < escala - 0.01) ?? 1);
     const seta = "absolute top-1/2 z-10 hidden h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur hover:bg-white/20 disabled:opacity-0 md:flex";
     return createPortal(
         <div className="fixed inset-0 z-[10000] flex flex-col bg-[#0B141A]/[0.97] text-white" role="dialog" aria-modal="true" aria-label="Foto">
@@ -208,9 +248,15 @@ function VisualizadorFoto({ fotos, inicial, titulo, eu, onFechar }: { fotos: Fot
                     <div className="truncate text-[15.5px] font-extrabold">{autor || atual.a.nome_original || "Foto"}</div>
                     <div className="truncate text-[12.5px] text-white/65">{[dataHoraFoto(m?.criado_em), total > 1 ? `${i + 1} de ${total}` : ""].filter(Boolean).join(" · ")}</div>
                 </div>
-                <button type="button" onClick={() => setZoom((z) => !z)} className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" aria-label={zoom ? "Reduzir" : "Ampliar"} title={zoom ? "Reduzir" : "Ampliar"}>
-                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" />{zoom ? null : <path d="M11 8v6" />}<path d="M8 11h6" /></svg>
-                </button>
+                <div className="flex items-center gap-1 rounded-full bg-white/10 p-0.5">
+                    <button type="button" onClick={menosZoom} disabled={!zoom} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/20 disabled:opacity-35" aria-label="Diminuir zoom" title="Diminuir zoom">
+                        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /><path d="M8 11h6" /></svg>
+                    </button>
+                    <button type="button" onClick={() => mudarEscala(1)} className="min-w-[46px] text-center text-[12.5px] font-extrabold tabular-nums" title="Voltar ao tamanho da tela">{Math.round(escala * 100)}%</button>
+                    <button type="button" onClick={maisZoom} disabled={escala >= 4} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/20 disabled:opacity-35" aria-label="Aumentar zoom" title="Aumentar zoom">
+                        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /><path d="M11 8v6" /><path d="M8 11h6" /></svg>
+                    </button>
+                </div>
                 <BotaoBaixar a={atual.a} claro />
                 <button type="button" onClick={onFechar} className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" aria-label="Fechar foto" title="Fechar (Esc)"><Icone nome="x" className="h-5 w-5" /></button>
             </div>
@@ -225,8 +271,21 @@ function VisualizadorFoto({ fotos, inicial, titulo, eu, onFechar }: { fotos: Fot
                     ref={area}
                     className={`absolute inset-0 ${zoom ? "overflow-auto" : "flex items-center justify-center overflow-hidden px-2 md:px-20"}`}
                     onClick={(e) => { if (e.target === e.currentTarget) onFechar(); }}
-                    onTouchStart={(e) => { if (!zoom && e.touches.length === 1) toque.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }}
+                    style={{ touchAction: "pan-x pan-y" }}
+                    onTouchStart={(e) => {
+                        if (e.touches.length === 2) {
+                            toque.current = null;
+                            pinca.current = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY), e: escala };
+                        } else if (!zoom && e.touches.length === 1) toque.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                    }}
+                    onTouchMove={(e) => {
+                        const p = pinca.current;
+                        if (!p || e.touches.length !== 2 || !p.d) return;
+                        const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+                        setEscala(Math.round(Math.min(4, Math.max(1, (p.e * d) / p.d)) * 100) / 100);
+                    }}
                     onTouchEnd={(e) => {
+                        if (pinca.current && e.touches.length < 2) { pinca.current = null; return; }
                         const t0 = toque.current;
                         toque.current = null;
                         if (!t0 || zoom) return;
@@ -242,8 +301,9 @@ function VisualizadorFoto({ fotos, inicial, titulo, eu, onFechar }: { fotos: Fot
                             alt={legenda || atual.a.nome_original || "Foto"}
                             draggable={false}
                             onClick={ampliar}
-                            className={zoom ? "block max-w-none cursor-zoom-out select-none" : "max-h-full max-w-full cursor-zoom-in select-none object-contain shadow-2xl"}
-                            style={zoom ? { width: "200%" } : undefined}
+                            onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth || 1, h: e.currentTarget.naturalHeight || 1 })}
+                            className={zoom ? "mx-auto my-2 block max-w-none cursor-zoom-out select-none" : "max-h-full max-w-full cursor-zoom-in select-none object-contain shadow-2xl"}
+                            style={zoom ? { width: `${Math.round((larguraBase() || 600) * escala)}px`, maxHeight: "none" } : undefined}
                         />
                     ) : (
                         <span className="text-sm font-bold text-white/80">{falhou[atual.a.id] ? "Foto indisponível" : "Carregando foto…"}</span>
@@ -253,7 +313,7 @@ function VisualizadorFoto({ fotos, inicial, titulo, eu, onFechar }: { fotos: Fot
             {legenda ? <div className="mx-auto max-w-[760px] flex-none whitespace-pre-wrap break-words px-4 pb-2 pt-1 text-center text-[15px] text-white/90">{legenda}</div> : null}
             {total > 1 ? (
                 <div ref={tira} className="flex flex-none gap-2 overflow-x-auto px-3 pb-3 pt-1 md:justify-center" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-                    {fotos.map((f, k) => <MiniaturaFoto key={f.a.id} a={f.a} ativa={k === i} onClick={() => { setZoom(false); setI(k); }} />)}
+                    {fotos.map((f, k) => <MiniaturaFoto key={f.a.id} a={f.a} ativa={k === i} onClick={() => { setZoom(false); setNatural(null); setI(k); }} />)}
                 </div>
             ) : (
                 <div className="flex-none" style={{ height: "max(12px, env(safe-area-inset-bottom))" }} />
