@@ -72,7 +72,7 @@ export default function SeletorModelo({ conversaId, telefone, onEstado, compacto
 
     useEffect(() => {
         msgGet<ModeloMeta[]>("modelos")
-            .then((l) => setModelos(l.filter((m) => m.categoria !== "AUTHENTICATION" && !modeloOculto(m.nome)).sort((a, b) => ordemModelo(a.nome) - ordemModelo(b.nome))))
+            .then((l) => { const aprovados = new Set(l.map((m) => m.nome)); setModelos(l.filter((m) => m.categoria !== "AUTHENTICATION" && !modeloOculto(m.nome, aprovados)).sort((a, b) => ordemModelo(a.nome) - ordemModelo(b.nome))); })
             .catch((e) => { setModelos([]); setErro(e.message); });
     }, []);
 

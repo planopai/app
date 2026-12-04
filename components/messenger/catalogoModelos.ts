@@ -6,7 +6,7 @@
  */
 
 export type TemaModelo = { id: string; nome: string; desc: string; marketing?: boolean };
-export type InfoModelo = { tema: string; titulo: string; desc: string; campos?: string[]; oculto?: boolean };
+export type InfoModelo = { tema: string; titulo: string; desc: string; campos?: string[]; oculto?: boolean; /** some só quando este substituto estiver aprovado */ substituto?: string };
 
 export const TEMAS_MODELO: TemaModelo[] = [
     { id: "pagamento", nome: "Cobrança e pagamento", desc: "Mensalidade em aberto, Pix, comprovante, acordo" },
@@ -42,18 +42,20 @@ export const CATALOGO_MODELOS: Record<string, InfoModelo> = {
     cadastro_atualizacao: { tema: "contrato", titulo: "Atualizar cadastro", desc: "Pede um dado que falta no contrato", campos: ["Nome", "Quem envia", "Contrato", "O que atualizar"] },
     retorno_solicitacao: { tema: "contrato", titulo: "Retorno de solicitação", desc: "Retoma qualquer pedido do cliente", campos: ["Nome", "Quem envia", "Assunto"] },
     // serviços e benefícios
-    material_ortopedico_prazo: { tema: "servicos", titulo: "Material ortopédico: devolução", desc: "Avisa a data de devolução, o endereço e a opção de locação", campos: ["Nome", "Quem envia", "Material", "Emprestado em (mês e ano)", "Data da devolução"] }, // 25/11/2026: texto novo
+    // 04/12/2026: versão sem citar o material; a antiga fica oculta
+    material_ortopedico_devolucao: { tema: "servicos", titulo: "Material ortopédico: devolução", desc: "Avisa a data de devolução, o endereço e a opção de locação", campos: ["Nome", "Quem envia", "Emprestado em (mês e ano)", "Data da devolução"] },
+    material_ortopedico_prazo: { tema: "servicos", titulo: "Material ortopédico: devolução (antigo)", desc: "Versão que cita o material", campos: ["Nome", "Quem envia", "Material", "Emprestado em (mês e ano)", "Data da devolução"], oculto: true, substituto: "material_ortopedico_devolucao" },
     app_associado_acesso: { tema: "servicos", titulo: "Acesso ao app do associado", desc: "Envia o link do Aplicativo do Associado", campos: ["Nome", "Contrato", "Link do app"] },
     telemedicina_cadastro: { tema: "servicos", titulo: "Cadastro da telemedicina", desc: "Pede dados para concluir o cadastro", campos: ["Nome", "Quem envia", "Contrato"] },
     remocao_ambulancia_confirmar: { tema: "servicos", titulo: "Confirmar remoção", desc: "Confirma a remoção em ambulância agendada", campos: ["Nome", "Quem envia", "Paciente", "Data e hora"] },
     // vendas e relacionamento (utilidade desde 04/12/2026; os antigos de marketing ficam ocultos)
     planos_retorno_pedido: { tema: "vendas", titulo: "Retorno sobre os planos", desc: "Responde a quem pediu informação de plano", campos: ["Nome", "Quem envia"] },
-    venda_retorno_planos: { tema: "vendas", titulo: "Retorno sobre os planos (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia"], oculto: true },
+    venda_retorno_planos: { tema: "vendas", titulo: "Retorno sobre os planos (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia"], oculto: true, substituto: "planos_retorno_pedido" },
     // 04/12/2026: aviso do sorteio como utilidade (ligado ao contrato) no lugar do antigo, que era marketing
     sorteio_resultado_contrato: { tema: "vendas", titulo: "Contemplado no sorteio", desc: "Avisa o contrato sorteado, o prêmio e como retirar", campos: ["Nome", "Contrato", "Sorteio de", "Prêmio"] },
-    sorteio_contemplado: { tema: "vendas", titulo: "Contemplado no sorteio (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia", "Sorteio de", "Prêmio"], oculto: true },
+    sorteio_contemplado: { tema: "vendas", titulo: "Contemplado no sorteio (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia", "Sorteio de", "Prêmio"], oculto: true, substituto: "sorteio_resultado_contrato" },
     contrato_situacao_inativo: { tema: "vendas", titulo: "Contrato inativo", desc: "Informa desde quando o contrato está inativo", campos: ["Nome", "Contrato", "Inativo desde"] },
-    reativacao_plano: { tema: "vendas", titulo: "Reativar plano (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia"], oculto: true },
+    reativacao_plano: { tema: "vendas", titulo: "Reativar plano (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia"], oculto: true, substituto: "contrato_situacao_inativo" },
     // modelos antigos de contato geral
     contato_atendimento: { tema: "outros", titulo: "Contato do atendimento", desc: "Abertura geral de conversa" },
     contato_assunto: { tema: "outros", titulo: "Contato sobre um assunto", desc: "Abertura geral, informando o assunto" },
@@ -67,9 +69,11 @@ function porExtenso(nome: string): string {
     return t ? t[0].toUpperCase() + t.slice(1) : nome;
 }
 
-/** Modelos aprovados que não aparecem mais na escolha (substituídos por outro). */
-export function modeloOculto(nome: string): boolean {
-    return !!CATALOGO_MODELOS[nome]?.oculto;
+/** Modelos aprovados que não aparecem mais na escolha: só somem quando o substituto já está aprovado na Meta. */
+export function modeloOculto(nome: string, aprovados?: Set<string>): boolean {
+    const info = CATALOGO_MODELOS[nome];
+    if (!info?.oculto) return false;
+    return !info.substituto || !aprovados || aprovados.has(info.substituto);
 }
 
 /** Informações de um modelo aprovado (do catálogo ou, se faltar, montadas a partir do nome). */
