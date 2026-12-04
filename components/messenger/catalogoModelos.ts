@@ -14,7 +14,7 @@ export const TEMAS_MODELO: TemaModelo[] = [
     { id: "coroas", nome: "Coroas de flores", desc: "Pedido recebido, pronta, entregue" },
     { id: "contrato", nome: "Contrato e cadastro", desc: "Reajuste, vencimento, dados, retorno" },
     { id: "servicos", nome: "Serviços e benefícios", desc: "Material ortopédico, app, telemedicina, remoção" },
-    { id: "vendas", nome: "Vendas e relacionamento", desc: "Planos, sorteio, reativação", marketing: true },
+    { id: "vendas", nome: "Vendas e relacionamento", desc: "Retorno de planos, sorteio, contrato inativo" }, // 04/12/2026: agora só utilidade
     { id: "outros", nome: "Outros", desc: "Modelos ainda sem assunto definido" },
 ];
 
@@ -46,12 +46,14 @@ export const CATALOGO_MODELOS: Record<string, InfoModelo> = {
     app_associado_acesso: { tema: "servicos", titulo: "Acesso ao app do associado", desc: "Envia o link do Aplicativo do Associado", campos: ["Nome", "Contrato", "Link do app"] },
     telemedicina_cadastro: { tema: "servicos", titulo: "Cadastro da telemedicina", desc: "Pede dados para concluir o cadastro", campos: ["Nome", "Quem envia", "Contrato"] },
     remocao_ambulancia_confirmar: { tema: "servicos", titulo: "Confirmar remoção", desc: "Confirma a remoção em ambulância agendada", campos: ["Nome", "Quem envia", "Paciente", "Data e hora"] },
-    // vendas e relacionamento (marketing)
-    venda_retorno_planos: { tema: "vendas", titulo: "Retorno sobre os planos", desc: "Para quem pediu informação de plano", campos: ["Nome", "Quem envia"] },
+    // vendas e relacionamento (utilidade desde 04/12/2026; os antigos de marketing ficam ocultos)
+    planos_retorno_pedido: { tema: "vendas", titulo: "Retorno sobre os planos", desc: "Responde a quem pediu informação de plano", campos: ["Nome", "Quem envia"] },
+    venda_retorno_planos: { tema: "vendas", titulo: "Retorno sobre os planos (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia"], oculto: true },
     // 04/12/2026: aviso do sorteio como utilidade (ligado ao contrato) no lugar do antigo, que era marketing
     sorteio_resultado_contrato: { tema: "vendas", titulo: "Contemplado no sorteio", desc: "Avisa o contrato sorteado, o prêmio e como retirar", campos: ["Nome", "Contrato", "Sorteio de", "Prêmio"] },
     sorteio_contemplado: { tema: "vendas", titulo: "Contemplado no sorteio (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia", "Sorteio de", "Prêmio"], oculto: true },
-    reativacao_plano: { tema: "vendas", titulo: "Reativar plano", desc: "Convida a reativar um plano inativo", campos: ["Nome", "Quem envia"] },
+    contrato_situacao_inativo: { tema: "vendas", titulo: "Contrato inativo", desc: "Informa desde quando o contrato está inativo", campos: ["Nome", "Contrato", "Inativo desde"] },
+    reativacao_plano: { tema: "vendas", titulo: "Reativar plano (antigo)", desc: "Versão marketing, substituída", campos: ["Nome", "Quem envia"], oculto: true },
     // modelos antigos de contato geral
     contato_atendimento: { tema: "outros", titulo: "Contato do atendimento", desc: "Abertura geral de conversa" },
     contato_assunto: { tema: "outros", titulo: "Contato sobre um assunto", desc: "Abertura geral, informando o assunto" },

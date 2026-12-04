@@ -209,7 +209,7 @@ function Mes({ comp, setComp, children, onAtualizar }: { comp: string; setComp: 
 const horaBR = (s: string) => (s ? `${dataBR(s.slice(0, 10))} ${s.slice(11, 16)}` : '');
 
 export default function AvaliacaoPage() {
-    const [comp, setComp] = useState<string>(() => hojeISO().slice(0, 7));
+    const [comp, setComp] = useState<string>(() => mesMais(hojeISO().slice(0, 7), -1)); // 04/12/2026: abre no mês anterior (a folha de dezembro paga pela avaliação de novembro), como Comissões
     const [linhas, setLinhas] = useState<Linha[]>([]);
     const [pesos, setPesos] = useState<Pesos | null>(null);
     const [criterios, setCriterios] = useState<Criterio[]>([]);
