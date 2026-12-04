@@ -201,7 +201,7 @@ const TIPOS: Record<string, { nome: string; desc: string; selo: string; campos: 
                 : p.origem === 'CONSERVACAO_OS'
                   ? 'Conta as OS do mês anterior ao da folha (a folha de dezembro paga as de novembro) em que ele está registrado como técnico da tanatopraxia. Cada uma vale pelo valor desta regra na data em que foi feita: para mudar os valores, crie uma nova versão a partir do 1º dia do mês em que eles começam a valer.'
                   : p.origem === 'COROA_NATURAL_PRONTA'
-                    ? 'Conta as coroas naturais em que ele deu o comando "Coroa Pronta" na lista de produção, no mês (pedidos cancelados não contam).'
+                    ? 'Conta as coroas naturais em que ele deu o comando "Coroa Pronta" na lista de produção, no mês anterior ao da folha (a folha de dezembro paga as de novembro; pedidos cancelados não contam).'
                     : null,
     },
     COMISSAO_FATURAMENTO: {

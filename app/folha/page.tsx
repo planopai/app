@@ -1408,7 +1408,7 @@ export default function FolhaPagamentoPage() {
                                 ) : null}
                                 {detDados?.coroas?.length ? (
                                     <div>
-                                        <div className={`${ROTULO_SECAO} mb-1.5`}>Coroas naturais prontas no mês ({detDados.coroas.length})</div>
+                                        <div className={`${ROTULO_SECAO} mb-1.5`}>Coroas naturais prontas {(detDados as any).coroas_competencia ? `de ${String((detDados as any).coroas_competencia).split('-').reverse().join('/')}` : 'no mês'} ({detDados.coroas.length})</div>
                                         <div className="max-h-[200px] overflow-y-auto rounded-xl border border-[#E3E8F0] dark:border-white/[0.08]">
                                             {detDados.coroas.map((c) => (
                                                 <div key={c.item_id} className="flex gap-3 border-t border-[#E3E8F0] px-3 py-2 text-[13.5px] first:border-t-0 dark:border-white/[0.08]">
