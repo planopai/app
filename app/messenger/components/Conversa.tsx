@@ -127,7 +127,7 @@ function MiniaturaFoto({ a, ativa, onClick }: { a: TAnexo; ativa: boolean; onCli
     const [u, setU] = useState("");
     useEffect(() => {
         let vivo = true;
-        linkAnexo(a.id, a.tem_miniatura).then((x) => vivo && setU(x)).catch(() => {});
+        linkAnexo(a.id, a.tem_miniatura).then((x) => vivo && setU(x)).catch(() => { });
         return () => {
             vivo = false;
         };
@@ -960,7 +960,7 @@ function Gravador({ onPronto, onCancelar, mp3 = false }: { onPronto: (b: Blob, m
     const partes = useRef<Blob[]>([]);
     const inicio = useRef(Date.now());
     const cancelado = useRef(false);
-    const pararMp3Ref = useRef<() => void>(() => {});
+    const pararMp3Ref = useRef<() => void>(() => { });
     useEffect(() => {
         if (!mp3) return;
         let stream: MediaStream | null = null;
@@ -1150,7 +1150,7 @@ export default function JanelaConversa(props: {
         setVerMango(false);
         if (props.conversa.tipo !== "externo" || props.conversa.canal !== "whatsapp") return;
         let vivo = true;
-        mangoGet<ResumoMango>("resumo", { conversa_id: props.conversa.id }).then((r) => { if (vivo) setMango(r); }).catch(() => {});
+        mangoGet<ResumoMango>("resumo", { conversa_id: props.conversa.id }).then((r) => { if (vivo) setMango(r); }).catch(() => { });
         return () => { vivo = false; };
     }, [props.conversa.id]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
@@ -1262,19 +1262,28 @@ export default function JanelaConversa(props: {
     const canalNovo = externo && c.canal !== "whatsapp" ? CANAIS_CLIENTE[c.canal] : undefined;
     const nomeCanal = rotaApp ? "App do Associado" : c.canal === "site" ? "chat do site" : canalNovo ? canalNovo[0] : "WhatsApp";
     const janelaFechada = externo && !janelaAberta;
-    // 04/12/2026: depois de um modelo enviado pela equipe, os motivos somem e fica só o aviso de aguardar a resposta.
-    // Volta ao normal quando o cliente escreve (a janela abre) ou depois de 24 h sem resposta (aí os motivos voltam).
-    let modeloAguardando: { hora: string } | null = null;
+    // 04/12/2026: depois de um modelo enviado pela equipe, os motivos somem e fica só um aviso:
+    // aguardando a resposta (até 24 h), não entregue (falhou) ou sem resposta há mais de 24 h.
+    // Nos dois últimos, os motivos só aparecem se a pessoa clicar para enviar outro modelo.
+    let ultimoModelo: { id: number; hora: string; situacao: "aguardando" | "falhou" | "sem_resposta"; erro: string } | null = null;
     if (janelaFechada && !canalNovo) {
         for (let i = mensagens.length - 1; i >= 0; i--) {
             const m = mensagens[i];
             if (m.autor_tipo === "contato") break;
-            if ((m.tipo as string) !== "modelo" || m.autor_tipo !== "usuario" || m.apagada || m._falhaLocal || m.status_envio === "falhou") continue;
+            if ((m.tipo as string) !== "modelo" || m.autor_tipo !== "usuario" || m.apagada || m._enviando || m._aguardando) continue;
             const quando = new Date(m.criado_em).getTime();
-            if (Date.now() - quando < 24 * 3600000) modeloAguardando = { hora: new Date(quando).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) };
+            const falhou = !!m._falhaLocal || m.status_envio === "falhou";
+            ultimoModelo = {
+                id: m.id,
+                hora: new Date(quando).toLocaleString("pt-BR", Date.now() - quando < 20 * 3600000 ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
+                situacao: falhou ? "falhou" : Date.now() - quando < 24 * 3600000 ? "aguardando" : "sem_resposta",
+                erro: (m.erro_envio || "").trim(),
+            };
             break;
         }
     }
+    const [outroModelo, setOutroModelo] = useState<number | null>(null); // modelo (id) depois do qual a pessoa pediu para enviar outro
+    const mostrarAviso = !!ultimoModelo && outroModelo !== ultimoModelo.id;
     const primeiroNome = (c.titulo || "").trim().split(/\s+/)[0] || "";
     const nomeCliente = primeiroNome ? primeiroNome.charAt(0).toUpperCase() + primeiroNome.slice(1).toLowerCase() : "o cliente";
     const enviar = () => {
@@ -1424,7 +1433,7 @@ export default function JanelaConversa(props: {
     const subtitulo = externo
         ? `${c.contato?.telefone || ""}${c.responsavel ? ` · Responsável: ${c.responsavel.nome}` : " · Na fila"}`
         : parceiro ? `${c.contato?.telefone || ""}${c.contato?.empresa ? ` · ${c.contato.empresa}` : ""}`
-        : c.tipo === "grupo" ? `${c.membros.length} membros` : props.presenca || "";
+            : c.tipo === "grupo" ? `${c.membros.length} membros` : props.presenca || "";
 
     // 23/11/2026: janela de 24 h como selo na linha das etiquetas (fica vermelho nas 2 últimas horas e quando fecha)
     let selJanela: React.ReactNode = null;
@@ -1447,306 +1456,317 @@ export default function JanelaConversa(props: {
 
     return (
         <FotosContexto.Provider value={setFotoAberta}>
-        {fotoAberta !== null && fotosConversa.some((f) => f.a.id === fotoAberta) && <VisualizadorFoto fotos={fotosConversa} inicial={fotoAberta} titulo={c.titulo} eu={perfil.id} onFechar={fecharFoto} />}
-        <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-x-hidden bg-[#EFEAE2] dark:bg-[#1C2334]" {...aoArrastar}>
-            {arrastando && (
-                <div className="pointer-events-none absolute inset-2 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-[3px] border-dashed border-[#3D6A99] bg-white/90 text-center text-[#313C55] dark:bg-[#232B3F]/95 dark:text-white">
-                    <Icone nome="clip" className="h-10 w-10" />
-                    <b className="text-[18px]">{aceitaArquivos ? "Solte aqui para enviar" : "Não é possível enviar arquivos nesta conversa"}</b>
-                    {aceitaArquivos && <span className="text-[14px] text-[#5B6478] dark:text-[#AEB9CF]">Abre a prévia para você colocar uma legenda antes de enviar.</span>}
-                </div>
-            )}
-            {props.seguranca && (
-                <div className="flex items-center gap-2 bg-[#FCEFB4] px-4 py-1.5 text-[12.5px] font-extrabold text-[#5C4600] dark:bg-[#F2CB3F]/15 dark:text-[#F7E39A]" role="status">
-                    <Icone nome="wifi" className="h-4 w-4" />Sem tempo real: atualizando a cada 5 segundos.
-                </div>
-            )}
-            <div className="flex items-center gap-2 border-b border-[#E6E9EE] bg-white py-2 pl-0.5 pr-1 md:gap-3 md:px-4 dark:border-white/12 dark:bg-[#232B3F]">
-                <button type="button" onClick={props.onVoltar} className="flex h-11 w-10 flex-none items-center justify-center text-[#313C55] md:hidden dark:text-white" aria-label="Voltar às conversas"><Icone nome="back" className="h-6 w-6" /></button>
-                <Avatar conversa={c} tamanho={40} online={!!props.online} />
-                <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                        <span className="min-w-0 truncate text-[19px] font-extrabold text-[#1F2638] md:text-[17px] dark:text-white" title={c.titulo}>{c.titulo}</span>
-                        {externo && !canalNovo && <span title="Cliente do WhatsApp" aria-label="WhatsApp" className="flex h-5 w-5 flex-none items-center justify-center rounded-full bg-[#EEF5D6] text-[#2F4207] dark:bg-[#B3CE52]/15 dark:text-[#DCEBAA]"><Icone nome="phone" className="h-3 w-3" /></span>}
-                        {canalNovo && <SeloCor nome={canalNovo[0]} cor={canalNovo[1]} pequeno />}
-                        {parceiro && c.wa2 && <SeloCor nome={`WhatsApp Web · ${c.wa2.numero_nome}`} cor={c.wa2.conectado ? "#2E9D5B" : "#B42318"} pequeno />}
-                    </div>
-                    {props.digitando ? (
-                        <div className="truncate text-[14.5px] font-semibold text-[#5B6478] dark:text-[#AEB9CF]"><span className="font-bold text-[#4E6B0A] dark:text-[#B3CE52]">{c.tipo === "grupo" ? `${props.digitando.split(" ")[0]} está digitando…` : "digitando…"}</span></div>
-                    ) : (
-                        <TextoRolante texto={subtitulo} className="text-[14.5px] font-semibold text-[#5B6478] dark:text-[#AEB9CF]" />
-                    )}
-                </div>
-                {!externo && (
-                    <button type="button" onClick={alternarBusca} className="flex h-11 w-11 flex-none items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label="Buscar nesta conversa" title="Buscar"><Icone nome="search" /></button>
-                )}
-                {externo && (
-                    // 23/11/2026: buscar, cliente, etiquetas, histórico da Mango e contato ficam no menu ⋯ (o nome do cliente aparece inteiro)
-                    <div ref={menuTopoRef} className="relative flex-none">
-                        <button type="button" onClick={() => setMenuTopo((v) => !v)} aria-expanded={menuTopo} aria-haspopup="menu" className="flex h-11 w-11 items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label="Mais opções da conversa" title="Mais opções"><Icone nome="mais" /></button>
-                        {menuTopo && (
-                            <div role="menu" className="absolute right-0 top-12 z-30 w-64 overflow-hidden rounded-xl border border-[#E1E5EC] bg-white py-1 shadow-xl dark:border-white/12 dark:bg-[#1C2334]">
-                                {([
-                                    { icone: "search", rotulo: "Buscar nesta conversa", acao: alternarBusca },
-                                    { icone: "user", rotulo: props.painelClienteAberto ? "Fechar painel do cliente" : "Cliente · contrato e parcelas", acao: abrirCliente },
-                                    ...(props.onEtiquetas ? [{ icone: "tag", rotulo: "Etiquetas", acao: props.onEtiquetas }] : []),
-                                    ...(mango && (mango.atendimentos > 0 || mango.mensagens > 0) ? [{ icone: "clock", rotulo: "Histórico da Mango", acao: () => setVerMango(true) }] : []),
-                                    ...(props.onSalvarContato ? [{ icone: c.contato?.salvo ? "editar" : "contato", rotulo: c.contato?.salvo ? "Editar nome do contato" : "Salvar contato", acao: props.onSalvarContato }] : []),
-                                ] as { icone: string; rotulo: string; acao: () => void }[]).map((o) => (
-                                    <button key={o.rotulo} type="button" role="menuitem" onClick={() => { setMenuTopo(false); o.acao(); }} className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-bold text-[#1F2638] hover:bg-[#F0F2F5] dark:text-white dark:hover:bg-white/10">
-                                        <Icone nome={o.icone} className="h-5 w-5 flex-none" />{o.rotulo}
-                                    </button>
-                                ))}
-                            </div>
-                        )}
+            {fotoAberta !== null && fotosConversa.some((f) => f.a.id === fotoAberta) && <VisualizadorFoto fotos={fotosConversa} inicial={fotoAberta} titulo={c.titulo} eu={perfil.id} onFechar={fecharFoto} />}
+            <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-x-hidden bg-[#EFEAE2] dark:bg-[#1C2334]" {...aoArrastar}>
+                {arrastando && (
+                    <div className="pointer-events-none absolute inset-2 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-[3px] border-dashed border-[#3D6A99] bg-white/90 text-center text-[#313C55] dark:bg-[#232B3F]/95 dark:text-white">
+                        <Icone nome="clip" className="h-10 w-10" />
+                        <b className="text-[18px]">{aceitaArquivos ? "Solte aqui para enviar" : "Não é possível enviar arquivos nesta conversa"}</b>
+                        {aceitaArquivos && <span className="text-[14px] text-[#5B6478] dark:text-[#AEB9CF]">Abre a prévia para você colocar uma legenda antes de enviar.</span>}
                     </div>
                 )}
-                {externo && c.status_atendimento === "aguardando" && (perfil.atendente || perfil.gestao) && props.onEncerrarFila && (
-                    <button type="button" onClick={props.onEncerrarFila} className="flex h-10 items-center gap-2 rounded-xl border border-[#C9D1DE] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white" aria-label="Encerrar sem assumir" title="Encerrar sem assumir"><Icone nome="ok" className="h-[18px] w-[18px]" /><span className="hidden 2xl:inline">Encerrar</span></button>
-                )}
-                {externo && c.status_atendimento === "aguardando" && perfil.atendente && (
-                    <button type="button" onClick={props.onAssumir} className="h-10 rounded-xl bg-[#313C55] px-4 text-sm font-extrabold text-white dark:bg-[#3D6A99]">Assumir</button>
-                )}
-                {externo && c.status_atendimento === "em_atendimento" && (c.posso_responder || perfil.gestao) && (
-                    <>
-                        <button type="button" onClick={props.onTransferir} className="flex h-10 items-center gap-2 rounded-xl border border-[#C9D1DE] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white" aria-label="Transferir conversa"><Icone nome="transf" className="h-[18px] w-[18px]" /><span className="hidden 2xl:inline">Transferir</span></button>
-                        <button type="button" onClick={props.onEncerrar} className="flex h-10 items-center gap-2 rounded-xl border border-[#C9D1DE] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white" aria-label="Encerrar atendimento"><Icone nome="ok" className="h-[18px] w-[18px]" /><span className="hidden 2xl:inline">Encerrar</span></button>
-                    </>
-                )}
-                {!externo && (
-                    <>
-                        <button type="button" onClick={props.onSilenciar} className="flex h-11 w-11 items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label={c.silenciada ? "Voltar a notificar" : "Silenciar conversa"} title={c.silenciada ? "Silenciada" : "Silenciar"}><Icone nome={c.silenciada ? "belloff" : "bell"} /></button>
-                        {c.tipo === "grupo" && <button type="button" onClick={props.onDetalhes} className="flex h-11 w-11 items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label="Detalhes do grupo"><Icone nome="info" /></button>}
-                    </>
-                )}
-                {/* 23/11/2026: fecha só a tela da conversa (não encerra o atendimento); no celular quem faz isso é a seta de voltar */}
-                <button type="button" onClick={props.onVoltar} className="hidden h-11 w-11 flex-none items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] md:flex dark:text-white dark:hover:bg-white/10" aria-label="Fechar a conversa (não encerra o atendimento)" title="Fechar (não encerra)"><Icone nome="x" /></button>
-            </div>
-            {parceiro && (
-                <div role="status" className={`flex items-center gap-2 border-b px-4 py-1.5 text-[13px] font-bold ${c.wa2 && c.wa2.conectado ? "border-[#2E9D5B]/30 bg-[#E3F4E8] text-[#1E5B32] dark:bg-[#2E9D5B]/15 dark:text-[#A8E6BD]" : "border-[#B42318]/30 bg-[#FDECEA] text-[#B42318] dark:bg-[#B42318]/20 dark:text-[#FF9C92]"}`}>
-                    {!c.wa2 || c.wa2.excluido
-                        ? "O número do WhatsApp Web desta conversa foi excluído: as mensagens não saem mais por ele."
-                        : c.wa2.conectado
-                          ? "Conversa externa pelo WhatsApp Web: sem Aurora, sem fila e sem janela de 24 h — pode escrever a qualquer hora."
-                          : `O número ${c.wa2.numero_nome} está desconectado: as mensagens não saem até a Gestão ler o QR Code em Configurações do Messenger › Canais.`}
-                </div>
-            )}
-            {externo && c.orcamento_ia && (
-                <button type="button" onClick={() => setOrcIa(true)} className="flex w-full items-center gap-2 border-b border-[#3D6A99] bg-[#E9EFF6] px-4 py-2 text-left text-[14.5px] font-extrabold text-[#1E3A5C] hover:bg-[#DDE7F3] dark:bg-[#3D6A99]/25 dark:text-[#DDE7F3]">
-                    <span className="flex-1">📝 A Aurora preparou um orçamento para esta família — conferir e enviar</span><span aria-hidden="true">›</span>
-                </button>
-            )}
-            {verMango && <HistoricoMango conversaId={c.id} resumo={mango} onFechar={() => setVerMango(false)} />}
-            {orcIa && <OrcamentoAurora conversaId={c.id} onFechar={() => setOrcIa(false)} onUsar={(t) => { setTexto(t); setOrcIa(false); }} />}
-            {externo && (c.setor || (c.etiquetas && c.etiquetas.length > 0) || (!props.painelClienteAberto && (c.contato?.contratos || []).length > 0) || selJanela) && (
-                <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#E6E9EE] bg-white px-3 py-1.5 [scrollbar-width:none] dark:border-white/12 dark:bg-[#232B3F] [&::-webkit-scrollbar]:hidden">
-                    {/* com o painel do cliente aberto, plano e contrato ficam só no painel */}
-                    {(props.painelClienteAberto ? [] : c.contato?.contratos || []).filter((k, i, todos) => todos.findIndex((x) => x.contrato.replace(/^0+/, "") === k.contrato.replace(/^0+/, "")) === i).slice(0, 2).map((k) => (
-                        <React.Fragment key={k.contrato}>
-                            {k.plano && <SeloUnymos t={k.tags.find((t) => t.nome.toUpperCase() === k.plano.toUpperCase()) || { nome: k.plano, cor: "#313C55" }} pequeno />}
-                            <button type="button" onClick={abrirCliente} title="Abrir o contrato na Unymos" className={`inline-flex h-[22px] flex-none items-center gap-1 rounded-full border px-2 text-[12px] font-extrabold ${/ATIV/i.test(k.situacao) || !k.situacao ? "border-[#3D6A99] text-[#1E3A5C] dark:border-[#A9BED6] dark:text-[#DDE7F3]" : "border-[#B42318] text-[#B42318] dark:border-[#FF9C92] dark:text-[#FF9C92]"}`}>
-                                📄 {k.contrato}{k.situacao && !/ATIV/i.test(k.situacao) ? ` · ${k.situacao}` : ""}
-                            </button>
-                        </React.Fragment>
-                    ))}
-                    {c.setor && <SeloCor nome={c.setor.nome} cor={c.setor.cor} ponto pequeno />}
-                    <SelosEtiquetas etiquetas={c.etiquetas} max={6} />
-                    {/* etiquetas de aditivos da Unymos ficam só no painel do cliente (à direita) */}
-                    {selJanela}
-                </div>
-            )}
-            {fixadas.length > 0 && (() => {
-                const f = fixadas[Math.min(fixadaAtual, fixadas.length - 1)];
-                return (
-                    <div className="flex items-center gap-2 border-b border-[#E6E9EE] bg-white py-1 pl-3 pr-1 dark:border-white/12 dark:bg-[#232B3F]">
-                        <span className="flex flex-col gap-0.5 self-stretch py-1.5" aria-hidden="true">
-                            {fixadas.map((x, i) => <span key={x.id} className={`w-[3px] flex-1 rounded-full ${i === Math.min(fixadaAtual, fixadas.length - 1) ? "bg-[#3D6A99] dark:bg-[#A9BED6]" : "bg-[#C9D1DE] dark:bg-white/20"}`} />)}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                document.getElementById(`msg-${f.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-                                setFixadaAtual((i) => (i + 1) % fixadas.length); // toque seguinte mostra a próxima, como no WhatsApp
-                            }}
-                            className="flex min-h-[48px] min-w-0 flex-1 items-center gap-2 text-left"
-                            aria-label={`Mensagem fixada: ${previa(f)}. Ir para a mensagem`}
-                        >
-                            <Icone nome="pin" className="h-[18px] w-[18px] flex-none text-[#5B6478] dark:text-[#AEB9CF]" />
-                            <span className="min-w-0 flex-1">
-                                <span className="block text-[12.5px] font-extrabold text-[#3D6A99] dark:text-[#A9BED6]">{fixadas.length > 1 ? `Fixada ${Math.min(fixadaAtual, fixadas.length - 1) + 1} de ${fixadas.length}` : "Mensagem fixada"}</span>
-                                <span className="block truncate text-[15px] text-[#1F2638] dark:text-white">{previa(f)}</span>
-                            </span>
-                        </button>
-                        {props.onFixarMensagem && <button type="button" onClick={() => props.onFixarMensagem!(f, false)} className="flex h-10 w-10 flex-none items-center justify-center rounded-full text-[#5B6478] hover:bg-black/5 dark:text-[#AEB9CF]" aria-label="Desafixar esta mensagem" title="Desafixar"><Icone nome="x" className="h-4 w-4" /></button>}
+                {props.seguranca && (
+                    <div className="flex items-center gap-2 bg-[#FCEFB4] px-4 py-1.5 text-[12.5px] font-extrabold text-[#5C4600] dark:bg-[#F2CB3F]/15 dark:text-[#F7E39A]" role="status">
+                        <Icone nome="wifi" className="h-4 w-4" />Sem tempo real: atualizando a cada 5 segundos.
                     </div>
-                );
-            })()}
-            {buscando && (
-                <BarraBusca
-                    termo={termo}
-                    setTermo={(t) => { setTermo(t); setAtual(0); }}
-                    total={achados.length}
-                    atual={Math.min(atual, Math.max(0, achados.length - 1))}
-                    temMais={props.temMais}
-                    onAnterior={() => setAtual((a) => (achados.length ? (a - 1 + achados.length) % achados.length : 0))}
-                    onProxima={() => setAtual((a) => (achados.length ? (a + 1) % achados.length : 0))}
-                    onFechar={() => { setBuscando(false); setTermo(""); }}
-                />
-            )}
-
-            <div ref={caixa} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-2.5 py-3 md:px-4">
-                {props.temMais && <button type="button" onClick={props.onCarregarMais} className="self-center rounded-full bg-white px-4 py-1.5 text-sm font-bold shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] dark:bg-[#232B3F]">Carregar mensagens anteriores</button>}
-                {itens}
-                <div ref={fim} />
-            </div>
-
-            {/* 26/11/2026: por onde sai a resposta (pessoa que fala pelo App e pelo WhatsApp na mesma conversa) */}
-            {externo && c.app && !c.app.so_app && c.status_atendimento !== "encerrado" && !modoNota && (
-                <div className="flex items-center gap-2 border-t border-[#E3E8F0] bg-white px-3 py-1.5 text-[13px] dark:border-white/12 dark:bg-[#232B3F]" role="group" aria-label="Responder pelo">
-                    <span className="font-bold text-[#5B6478] dark:text-[#AEB9CF]">Responder pelo</span>
-                    {(["app", "whatsapp"] as const).map((r) => {
-                        const ativo = (rotaApp ? "app" : "whatsapp") === r;
-                        return (
-                            <button key={r} type="button" aria-pressed={ativo} disabled={trocandoRota || ativo || !c.posso_responder} onClick={() => trocarRota(r)}
-                                className={`h-8 rounded-full px-3 font-extrabold ${ativo ? (r === "app" ? "bg-[#6D4FC2] text-white" : "bg-[#25D366] text-[#0B3D1F]") : "border border-[#C9D1DE] text-[#313C55] hover:bg-[#F0F2F5] disabled:opacity-60 dark:border-white/25 dark:text-white dark:hover:bg-white/10"}`}>
-                                {r === "app" ? "📱 App" : "WhatsApp"}
-                            </button>
-                        );
-                    })}
-                    <span className="min-w-0 flex-1 truncate text-[12px] text-[#5B6478] dark:text-[#AEB9CF]">{rotaApp ? "sem prazo de 24 h; a pessoa recebe notificação no celular" : "segue a janela de 24 h do WhatsApp"}</span>
-                </div>
-            )}
-
-            {/* campo de envio */}
-            {externo && c.status_atendimento === "encerrado" && !modoNota ? (
-                // 23/11/2026: conversa finalizada — aviso e "Retomar atendimento" centralizados
-                <div className="flex flex-col items-center gap-2 bg-[#F0F2F5] px-4 py-3 text-center text-sm font-bold text-[#4A5468] dark:bg-[#232B3F] dark:text-[#AEB9CF]">
-                    <span className="flex items-center gap-2"><Icone nome="lock" className="h-[18px] w-[18px] flex-none" />Atendimento finalizado.</span>
-                    {props.onRetomar && (
-                        <button type="button" onClick={props.onRetomar} className="flex h-10 items-center gap-2 rounded-xl bg-[#313C55] px-5 text-[14px] font-extrabold text-white hover:bg-[#262F45] dark:bg-[#3D6A99] dark:hover:bg-[#4A7AAB]"><Icone nome="transf" className="h-[18px] w-[18px]" />Retomar atendimento</button>
-                    )}
-                </div>
-            ) : externo && !c.posso_responder && !modoNota ? (
-                <div className="flex items-center gap-2 bg-[#F0F2F5] px-4 py-2 text-sm font-bold text-[#4A5468] dark:bg-[#232B3F] dark:text-[#AEB9CF]">
-                    <Icone nome="lock" className="h-[18px] w-[18px] flex-none" />
-                    {(() => {
-                        // 23/11/2026: aviso em uma linha só (o texto inteiro fica no "title")
-                        const [curto, longo] = c.status_atendimento === "aguardando" ? ["Assuma o atendimento para responder.", "Assuma o atendimento para responder ao cliente."]
-                            : c.gestao_acompanha ? ["Gestão: transferir ou encerrar, sem responder.", "Você vê esta conversa como Gestão: pode transferir ou encerrar, sem responder."]
-                            : c.meu_papel === "observador" ? ["Você acompanha: para responder, peça a transferência.", "Você acompanha esta conversa. Para responder, ela precisa ser transferida para você."]
-                            : ["Só o responsável responde ao cliente.", "Só o responsável pelo atendimento responde ao cliente."];
-                        return <span className="min-w-0 flex-1 truncate" title={longo}>{curto}</span>;
-                    })()}
-                    {c.status_atendimento !== "aguardando" && props.onEnviarNota && (
-                        <button type="button" onClick={() => setModoNota(true)} className="flex h-9 flex-none items-center gap-1.5 rounded-xl bg-[#FFF4C2] px-3 text-[13px] font-extrabold text-[#5C4600] dark:bg-[#F2CB3F]/20 dark:text-[#F7E39A]"><Icone nome="nota" className="h-4 w-4" />Nota interna</button>
-                    )}
-                </div>
-            ) : janelaFechada && !modoNota ? (
-                <div className="border-t border-[#E3E8F0] bg-white p-3 dark:border-white/12 dark:bg-[#232B3F]">
-                    {canalNovo ? (
-                        <div className="flex items-center gap-2 text-sm font-bold text-[#4A5468] dark:text-[#AEB9CF]"><Icone nome="lock" className="h-[18px] w-[18px] flex-none" />O prazo para responder pelo {nomeCanal} terminou. Se a pessoa informou o celular, continue pelo WhatsApp (Nova conversa).</div>
-                    ) : modeloAguardando ? (
-                        <div className="flex items-center gap-3 rounded-2xl border border-[#D7E3F1] bg-[#F3F7FC] p-3.5 dark:border-white/12 dark:bg-[#1C2334]">
-                            <span className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-[#313C55] text-[18px] dark:bg-[#3D6A99]" aria-hidden>⏳</span>
-                            <div className="min-w-0">
-                                <div className="text-[14.5px] font-extrabold text-[#313C55] dark:text-[#E6ECF5]">Aguardando a resposta do cliente</div>
-                                <div className="mt-0.5 text-[12.5px] text-[#4A5468] dark:text-[#AEB9CF]">Modelo enviado às {modeloAguardando.hora}. Quando {nomeCliente} responder, o campo de mensagem é liberado.</div>
-                            </div>
+                )}
+                <div className="flex items-center gap-2 border-b border-[#E6E9EE] bg-white py-2 pl-0.5 pr-1 md:gap-3 md:px-4 dark:border-white/12 dark:bg-[#232B3F]">
+                    <button type="button" onClick={props.onVoltar} className="flex h-11 w-10 flex-none items-center justify-center text-[#313C55] md:hidden dark:text-white" aria-label="Voltar às conversas"><Icone nome="back" className="h-6 w-6" /></button>
+                    <Avatar conversa={c} tamanho={40} online={!!props.online} />
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                            <span className="min-w-0 truncate text-[19px] font-extrabold text-[#1F2638] md:text-[17px] dark:text-white" title={c.titulo}>{c.titulo}</span>
+                            {externo && !canalNovo && <span title="Cliente do WhatsApp" aria-label="WhatsApp" className="flex h-5 w-5 flex-none items-center justify-center rounded-full bg-[#EEF5D6] text-[#2F4207] dark:bg-[#B3CE52]/15 dark:text-[#DCEBAA]"><Icone nome="phone" className="h-3 w-3" /></span>}
+                            {canalNovo && <SeloCor nome={canalNovo[0]} cor={canalNovo[1]} pequeno />}
+                            {parceiro && c.wa2 && <SeloCor nome={`WhatsApp Web · ${c.wa2.numero_nome}`} cor={c.wa2.conectado ? "#2E9D5B" : "#B42318"} pequeno />}
                         </div>
-                    ) : (
-                        <EscolherModelo onEnviar={props.onEnviarModelo} conversaId={c.id} />
-                    )}
-                    {props.onEnviarNota && <button type="button" onClick={() => setModoNota(true)} className="mt-2 flex h-9 items-center gap-1.5 rounded-xl bg-[#FFF4C2] px-3 text-[13px] font-extrabold text-[#5C4600] dark:bg-[#F2CB3F]/20 dark:text-[#F7E39A]"><Icone nome="nota" className="h-4 w-4" />Escrever nota interna</button>}
-                </div>
-            ) : (
-                <>
-                    {emoji && (
-                        <div className="bg-white px-3 pb-1 pt-2 dark:bg-[#232B3F]" role="dialog" aria-label="Emojis">
-                            <div className="mb-2 flex gap-1.5 overflow-x-auto">
-                                {Object.keys(EMOJIS).map((k) => (
-                                    <button key={k} type="button" onClick={() => setCatEmoji(k)} className={`h-[30px] whitespace-nowrap rounded-full px-3 text-[12.5px] font-extrabold ${catEmoji === k ? "bg-[#313C55] text-white dark:bg-[#3D6A99]" : "bg-[#F1F4F8] text-[#5B6478] dark:bg-[#1C2334] dark:text-[#AEB9CF]"}`}>{k}</button>
-                                ))}
-                            </div>
-                            <div className="grid grid-cols-8 gap-0.5 md:grid-cols-12">
-                                {EMOJIS[catEmoji].map((e) => (
-                                    <button key={e} type="button" onClick={() => setTexto((t) => t + e)} className="h-11 rounded-[10px] text-2xl hover:bg-[#EEF2F7] dark:hover:bg-white/10" aria-label={`Emoji ${e}`}>{e}</button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                    {modoNota && (
-                        <div className="mx-2 -mb-0.5 mt-1.5 flex items-center gap-2 rounded-2xl bg-[#FFF4C2] px-3 py-1.5 text-[13.5px] font-extrabold text-[#5C4600] md:mx-4 dark:bg-[#4A3F12] dark:text-[#F7E39A]">
-                            <Icone nome="nota" className="h-5 w-5 flex-none" />
-                            <span className="flex-1">Nota interna: só a equipe vê{externo ? ", não vai para o cliente" : ""}.</span>
-                            <button type="button" onClick={() => setModoNota(false)} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5" aria-label="Sair da nota interna"><Icone nome="x" className="h-4 w-4" /></button>
-                        </div>
-                    )}
-                    {!modoNota && <SugestoesRespostas key={rapidas ? "aberto" : "barra"} texto={rapidas ? "" : texto} aberto={rapidas} onFechar={() => setRapidas(false)} onEscolher={(t) => { setTexto(t); setRapidas(false); setTimeout(() => campo.current?.focus(), 30); }} />}
-                    {props.respondendo && (
-                        <div className="mx-2 -mb-0.5 mt-1.5 flex items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] md:mx-4 dark:bg-[#232B3F]">
-                            <Icone nome="responder" className="h-5 w-5 flex-none text-[#3D6A99] dark:text-[#A9BED6]" />
-                            <div className="min-w-0 flex-1"><Citacao m={props.respondendo} eu={perfil.id} /></div>
-                            <button type="button" onClick={() => props.onResponder?.(null)} className="flex h-10 w-10 flex-none items-center justify-center rounded-full text-[#5B6478] hover:bg-black/5 dark:text-[#AEB9CF]" aria-label="Cancelar resposta"><Icone nome="x" className="h-5 w-5" /></button>
-                        </div>
-                    )}
-                    <div className="flex items-end gap-1.5 px-2 pt-1.5 md:px-4 md:!pb-2" style={{ paddingBottom: props.tecladoAberto ? 8 : "calc(env(safe-area-inset-bottom, 0px) + 14px)" }}>
-                        {gravando ? (
-                            <Gravador mp3={externo || parceiro} onCancelar={() => setGravando(false)} onPronto={(b, mime, seg) => { setGravando(false); props.onEnviarArquivo(b, { mime, duracao_s: seg }); }} />
+                        {props.digitando ? (
+                            <div className="truncate text-[14.5px] font-semibold text-[#5B6478] dark:text-[#AEB9CF]"><span className="font-bold text-[#4E6B0A] dark:text-[#B3CE52]">{c.tipo === "grupo" ? `${props.digitando.split(" ")[0]} está digitando…` : "digitando…"}</span></div>
                         ) : (
-                            <>
-                                <div className="flex min-h-[54px] min-w-0 flex-1 items-end rounded-[27px] bg-white px-1.5 shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] dark:bg-[#232B3F]">
-                                    <button type="button" onClick={() => setEmoji((v) => !v)} aria-pressed={emoji} className={`flex h-[54px] w-11 flex-none items-center justify-center ${emoji ? "text-[#313C55] dark:text-white" : "text-[#5B6478] dark:text-[#AEB9CF]"}`} aria-label="Emojis"><Icone nome="smile" className="h-[26px] w-[26px]" /></button>
-                                    {!modoNota && <button type="button" onClick={() => { setRapidas((v) => !v); setEmoji(false); }} aria-pressed={rapidas} className={`flex h-[54px] w-10 flex-none items-center justify-center ${rapidas ? "text-[#313C55] dark:text-white" : "text-[#5B6478] dark:text-[#AEB9CF]"}`} aria-label="Respostas rápidas" title="Respostas rápidas"><Icone nome="raio" className="h-[23px] w-[23px]" /></button>}
-                                    {/* 16 px: com menos, o iPhone dá zoom ao tocar no campo e a tela sai do lugar */}
-                                    <textarea
-                                        ref={campo}
-                                        rows={1}
-                                        value={texto}
-                                        onPaste={(e) => {
-                                            // colar imagem ou arquivo (print, foto copiada): envia como anexo; texto cola normalmente
-                                            const arquivos = Array.from(e.clipboardData?.files || []);
-                                            if (!arquivos.length) return;
-                                            e.preventDefault();
-                                            receberArquivos(arquivos, "colados");
-                                        }}
-                                        onChange={(e) => aoDigitar(e.target.value)}
-                                        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as any).isComposing) { e.preventDefault(); enviar(); } }}
-                                        placeholder={modoNota ? "Nota interna" : externo ? `Responder pelo ${nomeCanal}` : parceiro ? `Responder pelo WhatsApp Web (${c.wa2?.numero_nome || ""})` : "Mensagem"}
-                                        aria-label="Mensagem"
-                                        className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-[13px] text-[18px] leading-7 text-[#1F2638] outline-none dark:text-white"
-                                    />
-                                    <div className="relative flex-none">
-                                        <button type="button" onClick={() => setMenuAnexar((v) => !v)} aria-expanded={menuAnexar} className="flex h-[54px] w-11 items-center justify-center text-[#5B6478] dark:text-[#AEB9CF]" aria-label="Anexar: foto, documento, localização, contato ou nota" title="Anexar"><Icone nome="clip" className="h-[25px] w-[25px]" /></button>
-                                        {menuAnexar && (
-                                            <MenuAnexar
-                                                onFechar={() => setMenuAnexar(false)}
-                                                midias={perfil.midias}
-                                                podeEnviar={!modoNota}
-                                                onArquivo={() => arquivo.current?.click()}
-                                                onLocalizacao={() => props.onEnviarLocalizacao?.()}
-                                                onContato={() => props.onPedirContato?.()}
-                                                onNota={() => { setModoNota(true); setTimeout(() => campo.current?.focus(), 30); }}
-                                            />
-                                        )}
-                                    </div>
-                                    {!texto.trim() && !modoNota && (
-                                        <button type="button" onClick={() => camera.current?.click()} disabled={!perfil.midias} className="flex h-[54px] w-11 flex-none items-center justify-center text-[#5B6478] disabled:opacity-40 dark:text-[#AEB9CF]" aria-label="Tirar foto"><Icone nome="camera" className="h-[25px] w-[25px]" /></button>
-                                    )}
-                                    <input ref={arquivo} type="file" hidden accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,video/mp4" onChange={(e) => { const l = Array.from(e.target.files || []); e.target.value = ""; if (l.length) escolherArquivos(l); }} multiple />
-                                    <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) escolherArquivos([f]); }} />
-                                    {fotosEnvio.length > 0 && <EnvioFoto fotos={fotosEnvio} respondendo={props.respondendo} eu={perfil.id} onEnviar={enviarFotos} onCancelar={() => setFotosEnvio([])} onTirar={(i) => setFotosEnvio((l) => l.filter((_, k) => k !== i))} />}
-                                </div>
-                                {texto.trim() || modoNota ? (
-                                    <button type="button" onClick={enviar} className="flex h-[54px] w-[54px] flex-none items-center justify-center rounded-full bg-[#313C55] text-white dark:bg-[#3D6A99]" aria-label="Enviar"><Icone nome="send" /></button>
-                                ) : (
-                                    <button type="button" onClick={() => setGravando(true)} disabled={!perfil.midias || typeof MediaRecorder === "undefined"} className="flex h-[54px] w-[54px] flex-none items-center justify-center rounded-full bg-[#313C55] text-white disabled:opacity-40 dark:bg-[#3D6A99]" aria-label="Gravar áudio"><Icone nome="mic" /></button>
-                                )}
-                            </>
+                            <TextoRolante texto={subtitulo} className="text-[14.5px] font-semibold text-[#5B6478] dark:text-[#AEB9CF]" />
                         )}
                     </div>
-                </>
-            )}
-        </div>
+                    {!externo && (
+                        <button type="button" onClick={alternarBusca} className="flex h-11 w-11 flex-none items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label="Buscar nesta conversa" title="Buscar"><Icone nome="search" /></button>
+                    )}
+                    {externo && (
+                        // 23/11/2026: buscar, cliente, etiquetas, histórico da Mango e contato ficam no menu ⋯ (o nome do cliente aparece inteiro)
+                        <div ref={menuTopoRef} className="relative flex-none">
+                            <button type="button" onClick={() => setMenuTopo((v) => !v)} aria-expanded={menuTopo} aria-haspopup="menu" className="flex h-11 w-11 items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label="Mais opções da conversa" title="Mais opções"><Icone nome="mais" /></button>
+                            {menuTopo && (
+                                <div role="menu" className="absolute right-0 top-12 z-30 w-64 overflow-hidden rounded-xl border border-[#E1E5EC] bg-white py-1 shadow-xl dark:border-white/12 dark:bg-[#1C2334]">
+                                    {([
+                                        { icone: "search", rotulo: "Buscar nesta conversa", acao: alternarBusca },
+                                        { icone: "user", rotulo: props.painelClienteAberto ? "Fechar painel do cliente" : "Cliente · contrato e parcelas", acao: abrirCliente },
+                                        ...(props.onEtiquetas ? [{ icone: "tag", rotulo: "Etiquetas", acao: props.onEtiquetas }] : []),
+                                        ...(mango && (mango.atendimentos > 0 || mango.mensagens > 0) ? [{ icone: "clock", rotulo: "Histórico da Mango", acao: () => setVerMango(true) }] : []),
+                                        ...(props.onSalvarContato ? [{ icone: c.contato?.salvo ? "editar" : "contato", rotulo: c.contato?.salvo ? "Editar nome do contato" : "Salvar contato", acao: props.onSalvarContato }] : []),
+                                    ] as { icone: string; rotulo: string; acao: () => void }[]).map((o) => (
+                                        <button key={o.rotulo} type="button" role="menuitem" onClick={() => { setMenuTopo(false); o.acao(); }} className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-bold text-[#1F2638] hover:bg-[#F0F2F5] dark:text-white dark:hover:bg-white/10">
+                                            <Icone nome={o.icone} className="h-5 w-5 flex-none" />{o.rotulo}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    {externo && c.status_atendimento === "aguardando" && (perfil.atendente || perfil.gestao) && props.onEncerrarFila && (
+                        <button type="button" onClick={props.onEncerrarFila} className="flex h-10 items-center gap-2 rounded-xl border border-[#C9D1DE] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white" aria-label="Encerrar sem assumir" title="Encerrar sem assumir"><Icone nome="ok" className="h-[18px] w-[18px]" /><span className="hidden 2xl:inline">Encerrar</span></button>
+                    )}
+                    {externo && c.status_atendimento === "aguardando" && perfil.atendente && (
+                        <button type="button" onClick={props.onAssumir} className="h-10 rounded-xl bg-[#313C55] px-4 text-sm font-extrabold text-white dark:bg-[#3D6A99]">Assumir</button>
+                    )}
+                    {externo && c.status_atendimento === "em_atendimento" && (c.posso_responder || perfil.gestao) && (
+                        <>
+                            <button type="button" onClick={props.onTransferir} className="flex h-10 items-center gap-2 rounded-xl border border-[#C9D1DE] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white" aria-label="Transferir conversa"><Icone nome="transf" className="h-[18px] w-[18px]" /><span className="hidden 2xl:inline">Transferir</span></button>
+                            <button type="button" onClick={props.onEncerrar} className="flex h-10 items-center gap-2 rounded-xl border border-[#C9D1DE] bg-white px-3 text-sm font-bold text-[#313C55] dark:border-white/25 dark:bg-[#232B3F] dark:text-white" aria-label="Encerrar atendimento"><Icone nome="ok" className="h-[18px] w-[18px]" /><span className="hidden 2xl:inline">Encerrar</span></button>
+                        </>
+                    )}
+                    {!externo && (
+                        <>
+                            <button type="button" onClick={props.onSilenciar} className="flex h-11 w-11 items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label={c.silenciada ? "Voltar a notificar" : "Silenciar conversa"} title={c.silenciada ? "Silenciada" : "Silenciar"}><Icone nome={c.silenciada ? "belloff" : "bell"} /></button>
+                            {c.tipo === "grupo" && <button type="button" onClick={props.onDetalhes} className="flex h-11 w-11 items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] dark:text-white dark:hover:bg-white/10" aria-label="Detalhes do grupo"><Icone nome="info" /></button>}
+                        </>
+                    )}
+                    {/* 23/11/2026: fecha só a tela da conversa (não encerra o atendimento); no celular quem faz isso é a seta de voltar */}
+                    <button type="button" onClick={props.onVoltar} className="hidden h-11 w-11 flex-none items-center justify-center rounded-xl text-[#313C55] hover:bg-[#EEF2F7] md:flex dark:text-white dark:hover:bg-white/10" aria-label="Fechar a conversa (não encerra o atendimento)" title="Fechar (não encerra)"><Icone nome="x" /></button>
+                </div>
+                {parceiro && (
+                    <div role="status" className={`flex items-center gap-2 border-b px-4 py-1.5 text-[13px] font-bold ${c.wa2 && c.wa2.conectado ? "border-[#2E9D5B]/30 bg-[#E3F4E8] text-[#1E5B32] dark:bg-[#2E9D5B]/15 dark:text-[#A8E6BD]" : "border-[#B42318]/30 bg-[#FDECEA] text-[#B42318] dark:bg-[#B42318]/20 dark:text-[#FF9C92]"}`}>
+                        {!c.wa2 || c.wa2.excluido
+                            ? "O número do WhatsApp Web desta conversa foi excluído: as mensagens não saem mais por ele."
+                            : c.wa2.conectado
+                                ? "Conversa externa pelo WhatsApp Web: sem Aurora, sem fila e sem janela de 24 h — pode escrever a qualquer hora."
+                                : `O número ${c.wa2.numero_nome} está desconectado: as mensagens não saem até a Gestão ler o QR Code em Configurações do Messenger › Canais.`}
+                    </div>
+                )}
+                {externo && c.orcamento_ia && (
+                    <button type="button" onClick={() => setOrcIa(true)} className="flex w-full items-center gap-2 border-b border-[#3D6A99] bg-[#E9EFF6] px-4 py-2 text-left text-[14.5px] font-extrabold text-[#1E3A5C] hover:bg-[#DDE7F3] dark:bg-[#3D6A99]/25 dark:text-[#DDE7F3]">
+                        <span className="flex-1">📝 A Aurora preparou um orçamento para esta família — conferir e enviar</span><span aria-hidden="true">›</span>
+                    </button>
+                )}
+                {verMango && <HistoricoMango conversaId={c.id} resumo={mango} onFechar={() => setVerMango(false)} />}
+                {orcIa && <OrcamentoAurora conversaId={c.id} onFechar={() => setOrcIa(false)} onUsar={(t) => { setTexto(t); setOrcIa(false); }} />}
+                {externo && (c.setor || (c.etiquetas && c.etiquetas.length > 0) || (!props.painelClienteAberto && (c.contato?.contratos || []).length > 0) || selJanela) && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#E6E9EE] bg-white px-3 py-1.5 [scrollbar-width:none] dark:border-white/12 dark:bg-[#232B3F] [&::-webkit-scrollbar]:hidden">
+                        {/* com o painel do cliente aberto, plano e contrato ficam só no painel */}
+                        {(props.painelClienteAberto ? [] : c.contato?.contratos || []).filter((k, i, todos) => todos.findIndex((x) => x.contrato.replace(/^0+/, "") === k.contrato.replace(/^0+/, "")) === i).slice(0, 2).map((k) => (
+                            <React.Fragment key={k.contrato}>
+                                {k.plano && <SeloUnymos t={k.tags.find((t) => t.nome.toUpperCase() === k.plano.toUpperCase()) || { nome: k.plano, cor: "#313C55" }} pequeno />}
+                                <button type="button" onClick={abrirCliente} title="Abrir o contrato na Unymos" className={`inline-flex h-[22px] flex-none items-center gap-1 rounded-full border px-2 text-[12px] font-extrabold ${/ATIV/i.test(k.situacao) || !k.situacao ? "border-[#3D6A99] text-[#1E3A5C] dark:border-[#A9BED6] dark:text-[#DDE7F3]" : "border-[#B42318] text-[#B42318] dark:border-[#FF9C92] dark:text-[#FF9C92]"}`}>
+                                    📄 {k.contrato}{k.situacao && !/ATIV/i.test(k.situacao) ? ` · ${k.situacao}` : ""}
+                                </button>
+                            </React.Fragment>
+                        ))}
+                        {c.setor && <SeloCor nome={c.setor.nome} cor={c.setor.cor} ponto pequeno />}
+                        <SelosEtiquetas etiquetas={c.etiquetas} max={6} />
+                        {/* etiquetas de aditivos da Unymos ficam só no painel do cliente (à direita) */}
+                        {selJanela}
+                    </div>
+                )}
+                {fixadas.length > 0 && (() => {
+                    const f = fixadas[Math.min(fixadaAtual, fixadas.length - 1)];
+                    return (
+                        <div className="flex items-center gap-2 border-b border-[#E6E9EE] bg-white py-1 pl-3 pr-1 dark:border-white/12 dark:bg-[#232B3F]">
+                            <span className="flex flex-col gap-0.5 self-stretch py-1.5" aria-hidden="true">
+                                {fixadas.map((x, i) => <span key={x.id} className={`w-[3px] flex-1 rounded-full ${i === Math.min(fixadaAtual, fixadas.length - 1) ? "bg-[#3D6A99] dark:bg-[#A9BED6]" : "bg-[#C9D1DE] dark:bg-white/20"}`} />)}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    document.getElementById(`msg-${f.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+                                    setFixadaAtual((i) => (i + 1) % fixadas.length); // toque seguinte mostra a próxima, como no WhatsApp
+                                }}
+                                className="flex min-h-[48px] min-w-0 flex-1 items-center gap-2 text-left"
+                                aria-label={`Mensagem fixada: ${previa(f)}. Ir para a mensagem`}
+                            >
+                                <Icone nome="pin" className="h-[18px] w-[18px] flex-none text-[#5B6478] dark:text-[#AEB9CF]" />
+                                <span className="min-w-0 flex-1">
+                                    <span className="block text-[12.5px] font-extrabold text-[#3D6A99] dark:text-[#A9BED6]">{fixadas.length > 1 ? `Fixada ${Math.min(fixadaAtual, fixadas.length - 1) + 1} de ${fixadas.length}` : "Mensagem fixada"}</span>
+                                    <span className="block truncate text-[15px] text-[#1F2638] dark:text-white">{previa(f)}</span>
+                                </span>
+                            </button>
+                            {props.onFixarMensagem && <button type="button" onClick={() => props.onFixarMensagem!(f, false)} className="flex h-10 w-10 flex-none items-center justify-center rounded-full text-[#5B6478] hover:bg-black/5 dark:text-[#AEB9CF]" aria-label="Desafixar esta mensagem" title="Desafixar"><Icone nome="x" className="h-4 w-4" /></button>}
+                        </div>
+                    );
+                })()}
+                {buscando && (
+                    <BarraBusca
+                        termo={termo}
+                        setTermo={(t) => { setTermo(t); setAtual(0); }}
+                        total={achados.length}
+                        atual={Math.min(atual, Math.max(0, achados.length - 1))}
+                        temMais={props.temMais}
+                        onAnterior={() => setAtual((a) => (achados.length ? (a - 1 + achados.length) % achados.length : 0))}
+                        onProxima={() => setAtual((a) => (achados.length ? (a + 1) % achados.length : 0))}
+                        onFechar={() => { setBuscando(false); setTermo(""); }}
+                    />
+                )}
+
+                <div ref={caixa} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-2.5 py-3 md:px-4">
+                    {props.temMais && <button type="button" onClick={props.onCarregarMais} className="self-center rounded-full bg-white px-4 py-1.5 text-sm font-bold shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] dark:bg-[#232B3F]">Carregar mensagens anteriores</button>}
+                    {itens}
+                    <div ref={fim} />
+                </div>
+
+                {/* 26/11/2026: por onde sai a resposta (pessoa que fala pelo App e pelo WhatsApp na mesma conversa) */}
+                {externo && c.app && !c.app.so_app && c.status_atendimento !== "encerrado" && !modoNota && (
+                    <div className="flex items-center gap-2 border-t border-[#E3E8F0] bg-white px-3 py-1.5 text-[13px] dark:border-white/12 dark:bg-[#232B3F]" role="group" aria-label="Responder pelo">
+                        <span className="font-bold text-[#5B6478] dark:text-[#AEB9CF]">Responder pelo</span>
+                        {(["app", "whatsapp"] as const).map((r) => {
+                            const ativo = (rotaApp ? "app" : "whatsapp") === r;
+                            return (
+                                <button key={r} type="button" aria-pressed={ativo} disabled={trocandoRota || ativo || !c.posso_responder} onClick={() => trocarRota(r)}
+                                    className={`h-8 rounded-full px-3 font-extrabold ${ativo ? (r === "app" ? "bg-[#6D4FC2] text-white" : "bg-[#25D366] text-[#0B3D1F]") : "border border-[#C9D1DE] text-[#313C55] hover:bg-[#F0F2F5] disabled:opacity-60 dark:border-white/25 dark:text-white dark:hover:bg-white/10"}`}>
+                                    {r === "app" ? "📱 App" : "WhatsApp"}
+                                </button>
+                            );
+                        })}
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-[#5B6478] dark:text-[#AEB9CF]">{rotaApp ? "sem prazo de 24 h; a pessoa recebe notificação no celular" : "segue a janela de 24 h do WhatsApp"}</span>
+                    </div>
+                )}
+
+                {/* campo de envio */}
+                {externo && c.status_atendimento === "encerrado" && !modoNota ? (
+                    // 23/11/2026: conversa finalizada — aviso e "Retomar atendimento" centralizados
+                    <div className="flex flex-col items-center gap-2 bg-[#F0F2F5] px-4 py-3 text-center text-sm font-bold text-[#4A5468] dark:bg-[#232B3F] dark:text-[#AEB9CF]">
+                        <span className="flex items-center gap-2"><Icone nome="lock" className="h-[18px] w-[18px] flex-none" />Atendimento finalizado.</span>
+                        {props.onRetomar && (
+                            <button type="button" onClick={props.onRetomar} className="flex h-10 items-center gap-2 rounded-xl bg-[#313C55] px-5 text-[14px] font-extrabold text-white hover:bg-[#262F45] dark:bg-[#3D6A99] dark:hover:bg-[#4A7AAB]"><Icone nome="transf" className="h-[18px] w-[18px]" />Retomar atendimento</button>
+                        )}
+                    </div>
+                ) : externo && !c.posso_responder && !modoNota ? (
+                    <div className="flex items-center gap-2 bg-[#F0F2F5] px-4 py-2 text-sm font-bold text-[#4A5468] dark:bg-[#232B3F] dark:text-[#AEB9CF]">
+                        <Icone nome="lock" className="h-[18px] w-[18px] flex-none" />
+                        {(() => {
+                            // 23/11/2026: aviso em uma linha só (o texto inteiro fica no "title")
+                            const [curto, longo] = c.status_atendimento === "aguardando" ? ["Assuma o atendimento para responder.", "Assuma o atendimento para responder ao cliente."]
+                                : c.gestao_acompanha ? ["Gestão: transferir ou encerrar, sem responder.", "Você vê esta conversa como Gestão: pode transferir ou encerrar, sem responder."]
+                                    : c.meu_papel === "observador" ? ["Você acompanha: para responder, peça a transferência.", "Você acompanha esta conversa. Para responder, ela precisa ser transferida para você."]
+                                        : ["Só o responsável responde ao cliente.", "Só o responsável pelo atendimento responde ao cliente."];
+                            return <span className="min-w-0 flex-1 truncate" title={longo}>{curto}</span>;
+                        })()}
+                        {c.status_atendimento !== "aguardando" && props.onEnviarNota && (
+                            <button type="button" onClick={() => setModoNota(true)} className="flex h-9 flex-none items-center gap-1.5 rounded-xl bg-[#FFF4C2] px-3 text-[13px] font-extrabold text-[#5C4600] dark:bg-[#F2CB3F]/20 dark:text-[#F7E39A]"><Icone nome="nota" className="h-4 w-4" />Nota interna</button>
+                        )}
+                    </div>
+                ) : janelaFechada && !modoNota ? (
+                    <div className="border-t border-[#E3E8F0] bg-white p-3 dark:border-white/12 dark:bg-[#232B3F]">
+                        {canalNovo ? (
+                            <div className="flex items-center gap-2 text-sm font-bold text-[#4A5468] dark:text-[#AEB9CF]"><Icone nome="lock" className="h-[18px] w-[18px] flex-none" />O prazo para responder pelo {nomeCanal} terminou. Se a pessoa informou o celular, continue pelo WhatsApp (Nova conversa).</div>
+                        ) : mostrarAviso && ultimoModelo ? (
+                            <div className={`flex items-center gap-3 rounded-2xl border p-3.5 ${ultimoModelo.situacao === "falhou" ? "border-[#F3C5C0] bg-[#FDF1EF] dark:border-[#B42318]/40 dark:bg-[#3A1F1D]" : "border-[#D7E3F1] bg-[#F3F7FC] dark:border-white/12 dark:bg-[#1C2334]"}`}>
+                                <span className={`flex h-9 w-9 flex-none items-center justify-center rounded-full text-[18px] ${ultimoModelo.situacao === "falhou" ? "bg-[#B42318]" : "bg-[#313C55] dark:bg-[#3D6A99]"}`} aria-hidden>{ultimoModelo.situacao === "falhou" ? "⚠️" : "⏳"}</span>
+                                <div className="min-w-0 flex-1">
+                                    <div className={`text-[14.5px] font-extrabold ${ultimoModelo.situacao === "falhou" ? "text-[#912018] dark:text-[#FF9C92]" : "text-[#313C55] dark:text-[#E6ECF5]"}`}>
+                                        {ultimoModelo.situacao === "falhou" ? "O modelo não foi entregue" : ultimoModelo.situacao === "sem_resposta" ? "Sem resposta do cliente" : "Aguardando a resposta do cliente"}
+                                    </div>
+                                    <div className="mt-0.5 text-[12.5px] text-[#4A5468] dark:text-[#AEB9CF]">
+                                        {ultimoModelo.situacao === "falhou"
+                                            ? `Envio de ${ultimoModelo.hora}. O WhatsApp não conseguiu entregar a mensagem${ultimoModelo.erro ? ` (${ultimoModelo.erro})` : ""}: o número pode não ter WhatsApp ou ter bloqueado o Plano PAI.`
+                                            : ultimoModelo.situacao === "sem_resposta"
+                                                ? `Modelo enviado em ${ultimoModelo.hora} e ainda sem resposta.`
+                                                : `Modelo enviado às ${ultimoModelo.hora}. Quando ${nomeCliente} responder, o campo de mensagem é liberado.`}
+                                    </div>
+                                </div>
+                                {ultimoModelo.situacao !== "aguardando" && (
+                                    <button type="button" onClick={() => setOutroModelo(ultimoModelo?.id ?? null)} className="flex h-9 flex-none items-center rounded-xl border border-[#C9D3E1] bg-white px-3 text-[13px] font-extrabold text-[#313C55] hover:bg-[#F3F7FC] dark:border-white/15 dark:bg-[#232B3F] dark:text-[#E6ECF5]">Enviar outro modelo</button>
+                                )}
+                            </div>
+                        ) : (
+                            <EscolherModelo onEnviar={props.onEnviarModelo} conversaId={c.id} />
+                        )}
+                        {props.onEnviarNota && <button type="button" onClick={() => setModoNota(true)} className="mt-2 flex h-9 items-center gap-1.5 rounded-xl bg-[#FFF4C2] px-3 text-[13px] font-extrabold text-[#5C4600] dark:bg-[#F2CB3F]/20 dark:text-[#F7E39A]"><Icone nome="nota" className="h-4 w-4" />Escrever nota interna</button>}
+                    </div>
+                ) : (
+                    <>
+                        {emoji && (
+                            <div className="bg-white px-3 pb-1 pt-2 dark:bg-[#232B3F]" role="dialog" aria-label="Emojis">
+                                <div className="mb-2 flex gap-1.5 overflow-x-auto">
+                                    {Object.keys(EMOJIS).map((k) => (
+                                        <button key={k} type="button" onClick={() => setCatEmoji(k)} className={`h-[30px] whitespace-nowrap rounded-full px-3 text-[12.5px] font-extrabold ${catEmoji === k ? "bg-[#313C55] text-white dark:bg-[#3D6A99]" : "bg-[#F1F4F8] text-[#5B6478] dark:bg-[#1C2334] dark:text-[#AEB9CF]"}`}>{k}</button>
+                                    ))}
+                                </div>
+                                <div className="grid grid-cols-8 gap-0.5 md:grid-cols-12">
+                                    {EMOJIS[catEmoji].map((e) => (
+                                        <button key={e} type="button" onClick={() => setTexto((t) => t + e)} className="h-11 rounded-[10px] text-2xl hover:bg-[#EEF2F7] dark:hover:bg-white/10" aria-label={`Emoji ${e}`}>{e}</button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        {modoNota && (
+                            <div className="mx-2 -mb-0.5 mt-1.5 flex items-center gap-2 rounded-2xl bg-[#FFF4C2] px-3 py-1.5 text-[13.5px] font-extrabold text-[#5C4600] md:mx-4 dark:bg-[#4A3F12] dark:text-[#F7E39A]">
+                                <Icone nome="nota" className="h-5 w-5 flex-none" />
+                                <span className="flex-1">Nota interna: só a equipe vê{externo ? ", não vai para o cliente" : ""}.</span>
+                                <button type="button" onClick={() => setModoNota(false)} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5" aria-label="Sair da nota interna"><Icone nome="x" className="h-4 w-4" /></button>
+                            </div>
+                        )}
+                        {!modoNota && <SugestoesRespostas key={rapidas ? "aberto" : "barra"} texto={rapidas ? "" : texto} aberto={rapidas} onFechar={() => setRapidas(false)} onEscolher={(t) => { setTexto(t); setRapidas(false); setTimeout(() => campo.current?.focus(), 30); }} />}
+                        {props.respondendo && (
+                            <div className="mx-2 -mb-0.5 mt-1.5 flex items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] md:mx-4 dark:bg-[#232B3F]">
+                                <Icone nome="responder" className="h-5 w-5 flex-none text-[#3D6A99] dark:text-[#A9BED6]" />
+                                <div className="min-w-0 flex-1"><Citacao m={props.respondendo} eu={perfil.id} /></div>
+                                <button type="button" onClick={() => props.onResponder?.(null)} className="flex h-10 w-10 flex-none items-center justify-center rounded-full text-[#5B6478] hover:bg-black/5 dark:text-[#AEB9CF]" aria-label="Cancelar resposta"><Icone nome="x" className="h-5 w-5" /></button>
+                            </div>
+                        )}
+                        <div className="flex items-end gap-1.5 px-2 pt-1.5 md:px-4 md:!pb-2" style={{ paddingBottom: props.tecladoAberto ? 8 : "calc(env(safe-area-inset-bottom, 0px) + 14px)" }}>
+                            {gravando ? (
+                                <Gravador mp3={externo || parceiro} onCancelar={() => setGravando(false)} onPronto={(b, mime, seg) => { setGravando(false); props.onEnviarArquivo(b, { mime, duracao_s: seg }); }} />
+                            ) : (
+                                <>
+                                    <div className="flex min-h-[54px] min-w-0 flex-1 items-end rounded-[27px] bg-white px-1.5 shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] dark:bg-[#232B3F]">
+                                        <button type="button" onClick={() => setEmoji((v) => !v)} aria-pressed={emoji} className={`flex h-[54px] w-11 flex-none items-center justify-center ${emoji ? "text-[#313C55] dark:text-white" : "text-[#5B6478] dark:text-[#AEB9CF]"}`} aria-label="Emojis"><Icone nome="smile" className="h-[26px] w-[26px]" /></button>
+                                        {!modoNota && <button type="button" onClick={() => { setRapidas((v) => !v); setEmoji(false); }} aria-pressed={rapidas} className={`flex h-[54px] w-10 flex-none items-center justify-center ${rapidas ? "text-[#313C55] dark:text-white" : "text-[#5B6478] dark:text-[#AEB9CF]"}`} aria-label="Respostas rápidas" title="Respostas rápidas"><Icone nome="raio" className="h-[23px] w-[23px]" /></button>}
+                                        {/* 16 px: com menos, o iPhone dá zoom ao tocar no campo e a tela sai do lugar */}
+                                        <textarea
+                                            ref={campo}
+                                            rows={1}
+                                            value={texto}
+                                            onPaste={(e) => {
+                                                // colar imagem ou arquivo (print, foto copiada): envia como anexo; texto cola normalmente
+                                                const arquivos = Array.from(e.clipboardData?.files || []);
+                                                if (!arquivos.length) return;
+                                                e.preventDefault();
+                                                receberArquivos(arquivos, "colados");
+                                            }}
+                                            onChange={(e) => aoDigitar(e.target.value)}
+                                            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as any).isComposing) { e.preventDefault(); enviar(); } }}
+                                            placeholder={modoNota ? "Nota interna" : externo ? `Responder pelo ${nomeCanal}` : parceiro ? `Responder pelo WhatsApp Web (${c.wa2?.numero_nome || ""})` : "Mensagem"}
+                                            aria-label="Mensagem"
+                                            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-[13px] text-[18px] leading-7 text-[#1F2638] outline-none dark:text-white"
+                                        />
+                                        <div className="relative flex-none">
+                                            <button type="button" onClick={() => setMenuAnexar((v) => !v)} aria-expanded={menuAnexar} className="flex h-[54px] w-11 items-center justify-center text-[#5B6478] dark:text-[#AEB9CF]" aria-label="Anexar: foto, documento, localização, contato ou nota" title="Anexar"><Icone nome="clip" className="h-[25px] w-[25px]" /></button>
+                                            {menuAnexar && (
+                                                <MenuAnexar
+                                                    onFechar={() => setMenuAnexar(false)}
+                                                    midias={perfil.midias}
+                                                    podeEnviar={!modoNota}
+                                                    onArquivo={() => arquivo.current?.click()}
+                                                    onLocalizacao={() => props.onEnviarLocalizacao?.()}
+                                                    onContato={() => props.onPedirContato?.()}
+                                                    onNota={() => { setModoNota(true); setTimeout(() => campo.current?.focus(), 30); }}
+                                                />
+                                            )}
+                                        </div>
+                                        {!texto.trim() && !modoNota && (
+                                            <button type="button" onClick={() => camera.current?.click()} disabled={!perfil.midias} className="flex h-[54px] w-11 flex-none items-center justify-center text-[#5B6478] disabled:opacity-40 dark:text-[#AEB9CF]" aria-label="Tirar foto"><Icone nome="camera" className="h-[25px] w-[25px]" /></button>
+                                        )}
+                                        <input ref={arquivo} type="file" hidden accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,video/mp4" onChange={(e) => { const l = Array.from(e.target.files || []); e.target.value = ""; if (l.length) escolherArquivos(l); }} multiple />
+                                        <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) escolherArquivos([f]); }} />
+                                        {fotosEnvio.length > 0 && <EnvioFoto fotos={fotosEnvio} respondendo={props.respondendo} eu={perfil.id} onEnviar={enviarFotos} onCancelar={() => setFotosEnvio([])} onTirar={(i) => setFotosEnvio((l) => l.filter((_, k) => k !== i))} />}
+                                    </div>
+                                    {texto.trim() || modoNota ? (
+                                        <button type="button" onClick={enviar} className="flex h-[54px] w-[54px] flex-none items-center justify-center rounded-full bg-[#313C55] text-white dark:bg-[#3D6A99]" aria-label="Enviar"><Icone nome="send" /></button>
+                                    ) : (
+                                        <button type="button" onClick={() => setGravando(true)} disabled={!perfil.midias || typeof MediaRecorder === "undefined"} className="flex h-[54px] w-[54px] flex-none items-center justify-center rounded-full bg-[#313C55] text-white disabled:opacity-40 dark:bg-[#3D6A99]" aria-label="Gravar áudio"><Icone nome="mic" /></button>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    </>
+                )}
+            </div>
         </FotosContexto.Provider>
     );
 }
