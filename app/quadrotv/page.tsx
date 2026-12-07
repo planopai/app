@@ -511,6 +511,25 @@ const COROAS_TV_LOCAL =
 const COROAS_TV_REMOTA =
     `${API_DIRETA}/coroas.php?listar=1&grupo=confeccao&page=1&per_page=100`;
 
+/**
+ * 07/12/2026: login vencido (401/403) em Coroas ou no Histórico → para de consultar por 5 min, em vez de repetir
+ * sem parar (o log da API mostrou ~360 consultas recusadas por hora vindas de uma tela com o login vencido).
+ * Com o login válido nada muda. Ao entrar de novo no app, a página recarrega e as consultas voltam na hora.
+ */
+const PAUSA_SEM_LOGIN_MS = 5 * 60 * 1000;
+let semLoginAte = 0;
+function erroDeLogin(err: unknown): boolean {
+    return /HTTP (401|403)\b/.test(String((err as any)?.message || ""));
+}
+function marcarSemLogin(err: unknown): boolean {
+    if (!erroDeLogin(err)) return false;
+    semLoginAte = Date.now() + PAUSA_SEM_LOGIN_MS;
+    return true;
+}
+function pausadoSemLogin(): boolean {
+    return Date.now() < semLoginAte;
+}
+
 /* =========================
    Helpers comuns
    ========================= */
@@ -2692,6 +2711,7 @@ export default function QuadroAtendimentoPage() {
         let alive = true;
 
         async function loadCoroas() {
+            if (pausadoSemLogin()) return; // 07/12/2026: login vencido, aguardando
             const urls = [COROAS_TV_LOCAL, COROAS_TV_REMOTA];
             let lastError: unknown = null;
 
@@ -2725,6 +2745,7 @@ export default function QuadroAtendimentoPage() {
                     return;
                 } catch (err) {
                     lastError = err;
+                    if (marcarSemLogin(err)) break; // login vencido: o outro endereço também recusaria
                 }
             }
 
@@ -2732,7 +2753,9 @@ export default function QuadroAtendimentoPage() {
 
             // Não apaga o quadro em caso de oscilação.
             setCoroasTvError(
-                lastError instanceof Error
+                erroDeLogin(lastError)
+                    ? "Login vencido: entre novamente no app para atualizar as coroas."
+                    : lastError instanceof Error
                     ? lastError.message
                     : "Não foi possível atualizar as coroas."
             );
@@ -2802,9 +2825,10 @@ export default function QuadroAtendimentoPage() {
         load();
 
         // Desempenho (19/11/2026): a cada 20 s (era 10 s), só com a tela visível.
+        // 07/12/2026: a cada 60 s (era 20 s). Avisos mudam poucas vezes por dia; ~650 consultas/hora a menos na API.
         const id = window.setInterval(() => {
             if (!document.hidden) void load();
-        }, 20000);
+        }, 60000);
 
         return () => {
             alive = false;
@@ -3074,7 +3098,7 @@ export default function QuadroAtendimentoPage() {
         const targets = statusTrackingTargets;
 
         async function loadStatusLogs() {
-            if (loading || !alive) return;
+            if (loading || !alive || pausadoSemLogin()) return; // 07/12/2026: login vencido, aguardando
             loading = true;
 
             try {
@@ -3108,6 +3132,7 @@ export default function QuadroAtendimentoPage() {
                         } catch (err) {
                             // REGRA CRÍTICA: nunca escrevemos [] em caso de erro.
                             // O último histórico válido continua em memória/localStorage.
+                            marcarSemLogin(err); // 07/12/2026: login vencido → pausa as próximas consultas
                             console.warn(`Falha ao atualizar histórico do atendimento ${id}; mantendo histórico anterior.`, err);
                         }
                     })
