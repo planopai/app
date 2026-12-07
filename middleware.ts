@@ -162,6 +162,9 @@ export async function middleware(req: NextRequest) {
         pathname.startsWith("/api/php") || // proxy PHP deve ficar livre
         pathname.startsWith("/api/wp") ||
         pathname.startsWith("/api/wc") ||
+        // 07/12/2026: cópia HostGator → Supabase (contingência). A rota tem a própria chave
+        // (PAI_SYNC_TRIGGER_KEY); sem esta liberação o cron caía na tela de login desde 26/10.
+        pathname.startsWith("/api/sync/") ||
         PUBLIC_FILE.test(pathname);
 
     if (isAssetOrApiPublic) {
