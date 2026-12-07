@@ -186,7 +186,7 @@ export default function AprendizadoAuroraPage() {
                         {!comandos.length && <p className={cartao}>Nenhum comando ainda.</p>}
                         {comandos.map((l) => (
                             <div key={l.id} className={cartao}>
-                                <div className="flex flex-wrap items-center gap-2"><span className={rotulo}>{HABILIDADES[l.habilidade] || l.habilidade}</span>{selo(l.status)}<span className="flex-1" /><span className="text-[12px] text-[#6B7488]">{dt(l.decidido_em || l.criado_em)}{l.por ? ` · ${l.por}` : ""}</span></div>
+                                <div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-[#313C55] px-1.5 py-0.5 text-[12px] font-extrabold text-white dark:bg-white/15">Comando nº {l.id}</span><span className={rotulo}>{HABILIDADES[l.habilidade] || l.habilidade}</span>{selo(l.status)}<span className="flex-1" /><span className="text-[12px] text-[#6B7488]">{dt(l.decidido_em || l.criado_em)}{l.por ? ` · ${l.por}` : ""}</span></div>
                                 <p className="mt-2 text-[15px] font-bold">{l.texto}</p>
                                 <div className="mt-2 flex flex-wrap gap-2">
                                     {l.status === "aprovada" && <button type="button" className={`${btn} border border-[#C9D1DE] dark:border-white/25`} onClick={() => decidir("licao", l.id, "desativada")}>Desativar</button>}
@@ -202,7 +202,7 @@ export default function AprendizadoAuroraPage() {
                         {!licoes.length && <p className={cartao}>Nenhuma lição ainda. Rode os testes e clique em "Analisar agora", ou espere a análise da noite.</p>}
                         {licoes.map((l) => (
                             <div key={l.id} className={cartao}>
-                                <div className="flex flex-wrap items-center gap-2"><span className={rotulo}>{HABILIDADES[l.habilidade] || l.habilidade}</span>{selo(l.status)}<span className="flex-1" /><span className="text-[12px] text-[#6B7488]">{dt(l.criado_em)}{l.por ? ` · ${l.status} por ${l.por}` : ""}</span></div>
+                                <div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-[#313C55] px-1.5 py-0.5 text-[12px] font-extrabold text-white dark:bg-white/15">Lição nº {l.id}</span><span className={rotulo}>{HABILIDADES[l.habilidade] || l.habilidade}</span>{selo(l.status)}<span className="flex-1" /><span className="text-[12px] text-[#6B7488]">{dt(l.criado_em)}{l.por ? ` · ${l.status} por ${l.por}` : ""}</span></div>
                                 {l.status === "proposta" ? campoEdicao(`licao${l.id}`, l.texto, 2) : <p className="mt-2 text-[15px] font-bold">{l.texto}</p>}
                                 {l.motivo && <p className="mt-1 text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">Por quê: {l.motivo}</p>}
                                 <div className="mt-2 flex flex-wrap gap-2">
@@ -227,7 +227,7 @@ export default function AprendizadoAuroraPage() {
                         {!docs.length && <p className={cartao}>Nenhum rascunho. Eles aparecem quando os clientes fazem perguntas que a Base não responde.</p>}
                         {docs.map((l) => (
                             <div key={l.id} className={cartao}>
-                                <div className="flex flex-wrap items-center gap-2"><b className="min-w-0 flex-1 text-[16px]">{l.titulo}</b>{selo(l.status)}</div>
+                                <div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-[#313C55] px-1.5 py-0.5 text-[12px] font-extrabold text-white dark:bg-white/15">Doc nº {l.id}</span><b className="min-w-0 flex-1 text-[16px]">{l.titulo}</b>{selo(l.status)}</div>
                                 {l.descricao && <p className="mt-1 text-[14px] text-[#4A5468] dark:text-[#C9D1DE]">{l.descricao}</p>}
                                 {l.status === "proposta" ? campoEdicao(`licao${l.id}`, l.texto, 8) : <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-[14px]">{l.texto}</pre>}
                                 {l.status === "proposta" && (
@@ -250,7 +250,7 @@ export default function AprendizadoAuroraPage() {
                         {!(d.exemplos || []).length && <p className={cartao}>Nenhum exemplo ainda. Eles vêm dos atendimentos com nota 5 do cliente.</p>}
                         {(d.exemplos || []).map((e) => (
                             <div key={e.id} className={cartao}>
-                                <div className="flex flex-wrap items-center gap-2"><b className="min-w-0 flex-1 text-[16px]">{e.titulo}</b><span className={rotulo}>{e.intencao}</span>{selo(e.status)}</div>
+                                <div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-[#313C55] px-1.5 py-0.5 text-[12px] font-extrabold text-white dark:bg-white/15">Exemplo nº {e.id}</span><b className="min-w-0 flex-1 text-[16px]">{e.titulo}</b><span className={rotulo}>{e.intencao}</span>{selo(e.status)}</div>
                                 <p className="mt-1 text-[14px]">{e.resumo}</p>
                                 {e.status === "proposto" ? campoEdicao(`exemplo${e.id}`, e.dialogo, 6) : <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-[14px]">{e.dialogo}</pre>}
                                 <div className="mt-2 flex flex-wrap gap-2">
@@ -268,7 +268,7 @@ export default function AprendizadoAuroraPage() {
                         {!(d.cenarios || []).length && <p className={cartao}>Nenhum cenário novo.</p>}
                         {(d.cenarios || []).map((c) => (
                             <div key={c.id} className={cartao}>
-                                <div className="flex flex-wrap items-center gap-2"><b className="min-w-0 flex-1 text-[16px]">{c.titulo}</b>{selo(c.status)}</div>
+                                <div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-[#313C55] px-1.5 py-0.5 text-[12px] font-extrabold text-white dark:bg-white/15">Cenário nº {c.id}</span><b className="min-w-0 flex-1 text-[16px]">{c.titulo}</b>{selo(c.status)}</div>
                                 <p className="mt-1 text-[14px]"><b>Cliente:</b> {c.persona}</p>
                                 {c.status === "proposto" ? campoEdicao(`cenario${c.id}`, c.regras, 3) : <p className="mt-1 text-[14px]"><b>A Aurora deve:</b> {c.regras}</p>}
                                 <div className="mt-2 flex flex-wrap gap-2">
