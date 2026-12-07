@@ -96,23 +96,66 @@ export async function sincronizar() {
 /**
  * Presença ("online" no Messenger): enquanto o app está aberto e visível, em qualquer tela,
  * avisa o servidor a cada minuto. Sem sessão, falha em silêncio (não leva ao login).
+ *
+ * 07/12/2026 — menos pedidos ao servidor, mesmo resultado (o servidor considera "online" quem avisou há até 2 min):
+ *  - o aviso periódico passou de 30 s para 60 s (era o que o comentário acima já dizia);
+ *  - com o app aberto em várias abas, só uma avisa por minuto (as abas combinam pelo localStorage);
+ *  - troca de aba/janela só avisa quando o estado muda de verdade (visível ↔ escondido) nesta aba;
+ *  - se o servidor responder 429 ou 5xx (cheio), espera 1 min antes do próximo aviso periódico.
+ *  O aviso de "saiu do app" (visivel = false), que libera a notificação no aparelho, continua indo na hora.
  */
+const PRESENCA_INTERVALO_MS = 60000;
+const PRESENCA_CHAVE = "pai.messenger.presenca.ultima"; // último aviso "visível" de qualquer aba deste navegador
 let presencaLigada = false;
 function ligarPresenca() {
     if (presencaLigada) return;
     presencaLigada = true;
+    let ultimoEstado: boolean | null = null; // último estado avisado por ESTA aba
+    let pausaAte = 0;
+    const lerUltima = (): number => {
+        try {
+            return Number(localStorage.getItem(PRESENCA_CHAVE) || 0) || 0;
+        } catch {
+            return 0;
+        }
+    };
+    const gravarUltima = () => {
+        try {
+            localStorage.setItem(PRESENCA_CHAVE, String(Date.now()));
+        } catch {
+            /* sem localStorage: cada aba avisa sozinha, como antes */
+        }
+    };
     // visivel = true: app na tela (o servidor não manda notificação do aparelho, o aviso aparece dentro do app);
     // visivel = false: saiu do app (tela bloqueada, outra aba) → volta a receber a notificação do aparelho na hora.
     const avisar = (visivel: boolean) => {
+        ultimoEstado = visivel;
+        if (visivel) gravarUltima();
         apiJson(
             `${MESSENGER_API}?action=presenca`,
             { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visivel }), keepalive: true },
             false
-        ).catch(() => {});
+        ).catch((e: any) => {
+            const st = Number(e?.status || 0);
+            if (st === 429 || st >= 500) pausaAte = Date.now() + PRESENCA_INTERVALO_MS;
+        });
     };
     if (document.visibilityState === "visible") avisar(true);
-    setInterval(() => document.visibilityState === "visible" && avisar(true), 30000);
-    document.addEventListener("visibilitychange", () => avisar(document.visibilityState === "visible"));
+    setInterval(() => {
+        if (document.visibilityState !== "visible" || Date.now() < pausaAte) return;
+        // outra aba deste navegador já avisou há pouco: não precisa repetir
+        if (Date.now() - lerUltima() < PRESENCA_INTERVALO_MS - 5000) return;
+        avisar(true);
+    }, PRESENCA_INTERVALO_MS);
+    document.addEventListener("visibilitychange", () => {
+        const visivel = document.visibilityState === "visible";
+        if (visivel === ultimoEstado) return; // nada mudou nesta aba
+        if (visivel && Date.now() - lerUltima() < 10000) {
+            ultimoEstado = true; // outra aba avisou "visível" há segundos: o servidor já sabe
+            return;
+        }
+        avisar(visivel);
+    });
     window.addEventListener("pagehide", () => avisar(false));
 }
 
