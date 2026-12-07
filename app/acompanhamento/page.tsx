@@ -102,6 +102,8 @@ import {
   browserSaysOnline,
   getCurrentOfflineSession,
 } from "@/lib/offline/session";
+import { modoReservaAtivo } from "@/lib/reserva/cliente";
+import FaixaReserva from "@/components/reserva/FaixaReserva";
 import { getOperationalTimestamp } from "@/lib/offline/clock";
 import { getOfflineDeviceId } from "@/lib/offline/device";
 import { newOfflineId } from "@/lib/offline/db";
@@ -424,9 +426,19 @@ function genQid() {
   return `${Date.now()}_${Math.random().toString(16).slice(2)}`;
 }
 
-function isOnlineNow() {
+/** Navegador com internet (sem olhar o modo reserva). */
+function navegadorOnline() {
   if (typeof window === "undefined") return true;
   return navigator.onLine !== false;
+}
+
+/**
+ * Servidor principal disponível para gravar.
+ * 07/12/2026: no modo reserva responde "não", e a tela usa o mesmo caminho de quando está sem internet
+ * (ações guardadas no aparelho e enviadas depois). Fora do modo reserva, igual a antes.
+ */
+function isOnlineNow() {
+  return navegadorOnline() && !modoReservaAtivo();
 }
 
 function enqueueOffline(
@@ -950,8 +962,11 @@ export default function AcompanhamentoPage() {
     // em vez do histórico inteiro. Com ?editar=<id> na URL (ex.: vindo do Orçamento), traz também esse atendimento.
     const editarDaUrl = typeof window !== "undefined" ? new URL(window.location.href).searchParams.get("editar") : null;
     const urlLista = `${ENDPOINT}/informativo.php?listar=1&ativos=1${editarDaUrl ? `&incluir=${encodeURIComponent(editarDaUrl)}` : ""}&_nocache=${Date.now()}`;
-    const listaPromise: Promise<Response> | null = isOnlineNow()
-      ? fetch(urlLista, { cache: "no-store", credentials: "include" })
+    // 07/12/2026: no modo reserva a lista vem da reserva (Supabase) em vez do servidor principal.
+    const reserva = modoReservaAtivo();
+    const urlEfetiva = reserva ? `/api/reserva/quadro?_ts=${Date.now()}` : urlLista;
+    const listaPromise: Promise<Response> | null = navegadorOnline()
+      ? fetch(urlEfetiva, { cache: "no-store", credentials: "include" })
       : null;
     listaPromise?.catch(() => {}); // o erro é tratado mais abaixo
 
@@ -1019,13 +1034,13 @@ export default function AcompanhamentoPage() {
       setRegistros(merged);
     };
 
-    if (!isOnlineNow()) {
+    if (!navegadorOnline()) {
       await showCached();
       return;
     }
 
     try {
-      const r = await (listaPromise ?? fetch(urlLista, { cache: "no-store", credentials: "include" }));
+      const r = await (listaPromise ?? fetch(urlEfetiva, { cache: "no-store", credentials: "include" }));
 
       if (r.status === 401) {
         sessaoConferidaEmRef.current = 0; // confere o login de novo na próxima vez
@@ -1035,6 +1050,11 @@ export default function AcompanhamentoPage() {
 
       const data = await r.json().catch(() => null);
       if (data?.need_login) {
+        await showCached();
+        return;
+      }
+      // Reserva com erro (ex.: Supabase fora): mantém a cópia do aparelho em vez de apagar a lista.
+      if (reserva && !Array.isArray(data)) {
         await showCached();
         return;
       }
@@ -2972,7 +2992,7 @@ export default function AcompanhamentoPage() {
 
           setWizardMsg({
             text:
-              "Sem internet: atendimento criado neste aparelho e aguardando sincronização.",
+              `${modoReservaAtivo() ? "Servidor fora do ar" : "Sem internet"}: atendimento criado neste aparelho e aguardando sincronização.`,
             ok: true,
           });
         } else {
@@ -2983,7 +3003,7 @@ export default function AcompanhamentoPage() {
 
           setWizardMsg({
             text:
-              "Sem internet: alteração salva offline e será enviada automaticamente quando a conexão voltar.",
+              `${modoReservaAtivo() ? "Servidor fora do ar" : "Sem internet"}: alteração salva offline e será enviada automaticamente quando a conexão voltar.`,
             ok: true,
           });
         }
@@ -4532,6 +4552,7 @@ export default function AcompanhamentoPage() {
   /* -------------------- Render -------------------- */
   return (
     <div className="min-h-[100dvh] bg-[#F6F8FB] p-4 text-[#313C55] dark:bg-[#161C2A] dark:text-white sm:p-6 lg:px-10 lg:py-8">
+      <FaixaReserva />
       <header className="mb-5 flex flex-col gap-3 sm:mb-7 sm:flex-row sm:items-center sm:gap-4">
         <div className="hidden size-14 shrink-0 items-center justify-center rounded-[18px] bg-[#313C55] text-white sm:flex dark:bg-[#3D6A99] dark:text-white" aria-hidden="true">
           <svg viewBox="0 0 24 24" className="size-[26px]" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">

@@ -134,7 +134,7 @@ async function sessaoAssinada(token: string | undefined): Promise<{ usuario: str
  * Em modo reserva o porteiro NÃO pergunta ao PHP (que pode estar fora): confere a sessão assinada de
  * contingência e libera só as telas que já leem da reserva.
  */
-const ROTAS_RESERVA = new Set<string>(["/quadro-acompanhamento", "/quadrotv"]);
+const ROTAS_RESERVA = new Set<string>(["/quadro-acompanhamento", "/quadrotv", "/acompanhamento"]);
 const ROTA_RESERVA_INICIAL = "/quadro-acompanhamento";
 
 function modoReservaLigado(req: NextRequest): boolean {

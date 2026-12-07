@@ -7,6 +7,7 @@ import { Registro } from "./types";
 import { fases } from "./constants";
 import { dadosFaltandoParaOrnamentacao, itensBaixaCorpoPronto } from "./avisosAcao";
 import { BotaoCorrecoesAtendimento } from "@/components/correcoes/CorrecoesAtendimento";
+import { modoReservaAtivo } from "@/lib/reserva/cliente";
 import {
     acaoToStatus,
     isTanatoNo,
@@ -26,6 +27,11 @@ import {
     isOperationalOfflineCommand,
     validateOfflineResponsibility,
 } from "@/lib/offline/actions";
+
+/** 07/12/2026: no modo reserva não consulta o servidor principal (está fora do ar). */
+function servidorDisponivel() {
+    return browserSaysOnline() && !modoReservaAtivo();
+}
 
 type Fase = (typeof fases)[number];
 type FotoAcaoTipo = "fim_ornamentacao" | "entrega_corpo";
@@ -124,7 +130,7 @@ export default function AcaoModal({
     const [networkOnline, setNetworkOnline] = useState(true);
 
     useEffect(() => {
-        const update = () => setNetworkOnline(browserSaysOnline());
+        const update = () => setNetworkOnline(servidorDisponivel());
         update();
         window.addEventListener("online", update);
         window.addEventListener("offline", update);
@@ -143,7 +149,7 @@ export default function AcaoModal({
             setMeLoading(true);
             try {
                 const current = await getCurrentOfflineSession({
-                    refreshIfOnline: browserSaysOnline(),
+                    refreshIfOnline: servidorDisponivel(),
                     allowCachedOnNetworkFailure: true,
                 });
                 if (!cancel) {
@@ -188,7 +194,7 @@ export default function AcaoModal({
         async function run() {
             setOnline(null);
             setOnlineError(null);
-            if (!open || !acaoId || !browserSaysOnline()) return;
+            if (!open || !acaoId || !servidorDisponivel()) return;
 
             setLoadingOnline(true);
             try {
