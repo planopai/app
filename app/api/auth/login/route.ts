@@ -455,7 +455,9 @@ export async function POST(req: NextRequest) {
         let respPrimario: Response | null = null;
         let rawPrimario = "";
         let falhaTecnicaPrimario =
-            process.env.PAI_AUTH_FORCE_CONTINGENCIA === "1";
+            process.env.PAI_AUTH_FORCE_CONTINGENCIA === "1" ||
+            // 07/12/2026: interruptor de teste do modo reserva (só o navegador que ligou /api/reserva/simular?ligar=1)
+            req.cookies.get("pai_reserva_simular")?.value === "1";
 
         const controller = new AbortController();
         const timeout = setTimeout(

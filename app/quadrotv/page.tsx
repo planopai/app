@@ -530,6 +530,66 @@ function pausadoSemLogin(): boolean {
     return Date.now() < semLoginAte;
 }
 
+/**
+ * 07/12/2026 — Modo reserva (contingência só leitura): com o interruptor de teste ligado neste navegador
+ * (/api/reserva/simular?ligar=1), o Quadro lê os atendimentos e o histórico da cópia no Supabase
+ * (/api/reserva/...) em vez da HostGator. Coroas e avisos ficam de fora por enquanto.
+ * Sem o interruptor, nada muda.
+ */
+function modoReservaQuadro(): boolean {
+    return typeof document !== "undefined" && /(?:^|;\s*)pai_reserva_simular=1(?:;|$)/.test(document.cookie);
+}
+
+function baseHistorico(): string {
+    return modoReservaQuadro() ? "/api/reserva/historico?id=" : `${API_PHP}/historico_sepultamentos.php?log=1&id=`;
+}
+
+function FaixaModoReserva() {
+    const [ativo, setAtivo] = React.useState(false);
+    const [dadosDe, setDadosDe] = React.useState<string>("");
+    React.useEffect(() => {
+        if (!modoReservaQuadro()) return;
+        setAtivo(true);
+        let vivo = true;
+        const ler = async () => {
+            try {
+                const r = await fetch(`/api/reserva/status?_ts=${Date.now()}`, { cache: "no-store", credentials: "include" });
+                const j = await r.json();
+                if (vivo && j?.sincronizado_em) {
+                    setDadosDe(new Date(j.sincronizado_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+                }
+            } catch {
+                /* a faixa continua aparecendo sem o horário */
+            }
+        };
+        void ler();
+        const t = window.setInterval(ler, 60_000);
+        return () => {
+            vivo = false;
+            window.clearInterval(t);
+        };
+    }, []);
+    if (!ativo) return null;
+    return (
+        <div
+            role="status"
+            style={{
+                position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 2147483000,
+                background: "#F2CB3F", color: "#313C55", borderRadius: 12, padding: "8px 14px",
+                boxShadow: "0 8px 24px rgba(0,0,0,.25)", fontSize: 14, fontWeight: 800,
+                display: "flex", alignItems: "center", gap: 12, maxWidth: "calc(100vw - 24px)",
+            }}
+        >
+            <span>
+                Servidor principal fora do ar — exibindo dados de reserva{dadosDe ? ` (atualizados às ${dadosDe})` : ""}
+            </span>
+            <a href="/api/reserva/simular?ligar=0" style={{ color: "#313C55", textDecoration: "underline", whiteSpace: "nowrap" }}>
+                Sair do teste
+            </a>
+        </div>
+    );
+}
+
 /* =========================
    Helpers comuns
    ========================= */
@@ -2653,7 +2713,10 @@ export default function QuadroAtendimentoPage() {
 
         async function load() {
             try {
-                const url = `${BASE_INFO}&_ts=${Date.now()}`;
+                // 07/12/2026: modo reserva → lê da cópia no Supabase.
+                const url = modoReservaQuadro()
+                    ? `/api/reserva/quadro?_ts=${Date.now()}`
+                    : `${BASE_INFO}&_ts=${Date.now()}`;
                 const j = await fetchJsonFast<any>(url, {
                     ttlMs: 0,
                     timeoutMs: 12_000,
@@ -2711,6 +2774,11 @@ export default function QuadroAtendimentoPage() {
         let alive = true;
 
         async function loadCoroas() {
+            if (modoReservaQuadro()) {
+                // 07/12/2026: coroas ainda não são lidas da reserva; mantém o que já estava na tela.
+                setCoroasTvError("Modo reserva: coroas indisponíveis até o servidor principal voltar.");
+                return;
+            }
             if (pausadoSemLogin()) return; // 07/12/2026: login vencido, aguardando
             const urls = [COROAS_TV_LOCAL, COROAS_TV_REMOTA];
             let lastError: unknown = null;
@@ -2798,6 +2866,7 @@ export default function QuadroAtendimentoPage() {
 
         async function load() {
             if (!alive) return;
+            if (modoReservaQuadro()) return; // 07/12/2026: avisos ainda não são lidos da reserva
 
             try {
                 const url = `${BASE_AVISOS}&_ts=${Date.now()}`;
@@ -3107,7 +3176,7 @@ export default function QuadroAtendimentoPage() {
                 await Promise.all(
                     targets.map(async ({ id, trackingId }) => {
                         try {
-                            const BASE = `${API_PHP}/historico_sepultamentos.php?log=1&id=${encodeURIComponent(String(id))}`;
+                            const BASE = `${baseHistorico()}${encodeURIComponent(String(id))}`;
                             const url = `${BASE}&_ts=${Date.now()}`;
 
                             // ttl 0: o histórico é pequeno e deve refletir a etapa real.
@@ -3620,7 +3689,7 @@ export default function QuadroAtendimentoPage() {
                 return;
             }
 
-            const BASE = `${API_PHP}/historico_sepultamentos.php?log=1&id=${encodeURIComponent(String(sepId))}`;
+            const BASE = `${baseHistorico()}${encodeURIComponent(String(sepId))}`;
             const url = `${BASE}&_ts=${Date.now()}`;
 
             const json: any = await fetchJsonFast<any>(url, { ttlMs: 20_000, cacheKey: `hist_${sepId}` });
@@ -3737,6 +3806,7 @@ export default function QuadroAtendimentoPage() {
 
     return (
         <>
+            <FaixaModoReserva />
             <style jsx global>{`
                 html,
                 body,

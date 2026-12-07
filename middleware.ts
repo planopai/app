@@ -127,6 +127,37 @@ async function sessaoAssinada(token: string | undefined): Promise<{ usuario: str
     }
 }
 
+/**
+ * 07/12/2026 — Modo reserva (contingência só leitura no Supabase).
+ * Só vale com o interruptor de teste deste navegador (cookie pai_reserva_simular=1) ou com PAI_RESERVA_ATIVA=1
+ * na Vercel (troca automática; desligada até o teste ser aprovado). Sem isso, nada abaixo é usado.
+ * Em modo reserva o porteiro NÃO pergunta ao PHP (que pode estar fora): confere a sessão assinada de
+ * contingência e libera só as telas que já leem da reserva.
+ */
+const ROTAS_RESERVA = new Set<string>(["/quadro-acompanhamento", "/quadrotv"]);
+const ROTA_RESERVA_INICIAL = "/quadro-acompanhamento";
+
+function modoReservaLigado(req: NextRequest): boolean {
+    return req.cookies.get("pai_reserva_simular")?.value === "1" || process.env.PAI_RESERVA_ATIVA === "1";
+}
+
+async function sessaoDeContingencia(token: string | undefined): Promise<{ usuario: string } | null> {
+    if (!token) return null;
+    const partes = token.split(".");
+    if (partes.length !== 2) return null;
+    const esperado = await assinar(partes[0]);
+    if (!esperado || !iguaisTempoConstante(partes[1], esperado)) return null;
+    try {
+        const p = JSON.parse(deBase64Url(partes[0]));
+        const agora = Math.floor(Date.now() / 1000);
+        if (!p?.usuario || !p?.iat || !p?.exp || p.exp <= agora) return null;
+        if (p.modo !== "contingencia") return null;
+        return { usuario: String(p.usuario) };
+    } catch {
+        return null;
+    }
+}
+
 async function lerPermsCache(valor: string | undefined, usuario: string): Promise<string[] | null> {
     if (!valor) return null;
     const partes = valor.split(".");
@@ -165,6 +196,8 @@ export async function middleware(req: NextRequest) {
         // 07/12/2026: cópia HostGator → Supabase (contingência). A rota tem a própria chave
         // (PAI_SYNC_TRIGGER_KEY); sem esta liberação o cron caía na tela de login desde 26/10.
         pathname.startsWith("/api/sync/") ||
+        // 07/12/2026: modo reserva (contingência só leitura). Cada rota confere a sessão assinada sozinha.
+        pathname.startsWith("/api/reserva/") ||
         PUBLIC_FILE.test(pathname);
 
     if (isAssetOrApiPublic) {
@@ -226,6 +259,10 @@ export async function middleware(req: NextRequest) {
     }
 
     // 3) Tratamento da rota /login
+    if (pathname === "/login" && req.cookies.get("pai_reserva_simular")?.value === "1") {
+        // 07/12/2026: teste do modo reserva → mostra o login sem perguntar ao PHP (o login entra em contingência).
+        return NextResponse.next();
+    }
     if (pathname === "/login") {
         const { uid, userName } = await fetchWhoami();
 
@@ -240,6 +277,15 @@ export async function middleware(req: NextRequest) {
             res.cookies.set("pai_auth", "0", { path: "/", maxAge: 0 });
         }
         return res;
+    }
+
+    // 4r) Modo reserva (07/12/2026): sessão de contingência + modo reserva ligado → não pergunta ao PHP.
+    if (hasAuthCookie && modoReservaLigado(req)) {
+        const sessaoReserva = await sessaoDeContingencia(req.cookies.get("pai_session")?.value);
+        if (sessaoReserva) {
+            if (ROTAS_RESERVA.has(pathname)) return NextResponse.next();
+            return NextResponse.redirect(new URL(ROTA_RESERVA_INICIAL, req.url));
+        }
     }
 
     // 4a) Caminho rápido (19/11/2026): sessão assinada válida → não pergunta ao PHP.
