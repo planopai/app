@@ -6,11 +6,12 @@
  * pela regra, receber (parcial e antecipado), 1º carnê e carnê para imprimir. Contrato de teste: recebimento só no histórico.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { IconBrandWhatsapp, IconChevronDown, IconChevronRight, IconCopy, IconLink, IconPrinter, IconReceipt } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconCopy, IconLink, IconPrinter, IconReceipt, IconSend } from "@tabler/icons-react";
 import { api, BTN_PEQ, BTN_PEQ_PRI, BTN_PRI, BTN_SEC, CAMPO, CARTAO, ERRO, Janela, mensagemErro, NOTA, PILULA, ROTULO, S_AB, S_AVISO, S_MUDO, S_OK, S_RUIM, SELO, SUB } from "../../contas-pagar/components/fin";
 import { brl, CampoData, Combo, dataValidar, isoParaBR, mesBRCurto } from "./ct";
 
 export const URL_MENS = "https://api.planoassistencialintegrado.com.br/ct_mensalidades.php";
+const URL_LINK = "https://api.planoassistencialintegrado.com.br/ct_link_envio.php"; // 08/12/2026: link enviado pelo Messenger
 
 type Pagamento = { id: number; data: string; principal: number; multa: number; juros: number; pago: number; forma: string | null; teste: boolean };
 type Parcela = {
@@ -64,7 +65,15 @@ type Cobranca = {
     obs: string | null;
     origem: string;
 };
-type LinkPag = { url: string; expira_em: string; valor: number; texto: string; mensagem: string; whatsapp: string };
+type LinkPag = {
+    link_id: number;
+    url: string;
+    expira_em: string;
+    valor: number;
+    texto: string;
+    mensagem: string;
+    messenger: { disponivel: boolean; janela: boolean; modelo: boolean; telefone: string };
+};
 const SIT_COB: Record<Cobranca["situacao"], [string, string]> = {
     ATIVA: ["Aguardando pagamento", S_AB],
     PAGA: ["Paga · baixa automática", S_OK],
@@ -154,7 +163,7 @@ export default function Financeiro({ contratoId, avisar, onMudou }: { contratoId
     const gerarLink = async () => {
         setGerandoLink(true);
         try {
-            const j = await api(URL_MENS, "link", { contrato_id: contratoId });
+            const j = await api(URL_LINK, "gerar", { contrato_id: contratoId });
             setLink(j.dados);
             await carregarCobs();
         } catch (e: any) {
@@ -490,6 +499,9 @@ export default function Financeiro({ contratoId, avisar, onMudou }: { contratoId
 }
 
 function JanelaLink({ link, teste, onFechar, avisar }: { link: LinkPag; teste: boolean; onFechar: () => void; avisar: (m: string) => void }) {
+    const [enviando, setEnviando] = useState(false);
+    const m = link.messenger;
+    const podeEnviar = m.disponivel && (m.janela || m.modelo);
     const copiar = async (t: string, o: string) => {
         try {
             await navigator.clipboard.writeText(t);
@@ -498,7 +510,28 @@ function JanelaLink({ link, teste, onFechar, avisar }: { link: LinkPag; teste: b
             avisar("Não consegui copiar: selecione o texto e copie.");
         }
     };
-    const wa = link.whatsapp ? `https://wa.me/${link.whatsapp}?text=${encodeURIComponent(link.mensagem)}` : `https://wa.me/?text=${encodeURIComponent(link.mensagem)}`;
+    const enviar = async () => {
+        setEnviando(true);
+        try {
+            const j = await api(URL_LINK, "enviar", { link_id: link.link_id });
+            avisar(j.msg || "Link enviado pelo Messenger.");
+            onFechar();
+        } catch (e: any) {
+            const t = mensagemErro(e, "Não foi possível enviar pelo Messenger.");
+            if (t) avisar(t);
+        } finally {
+            setEnviando(false);
+        }
+    };
+    const situacao = !m.telefone
+        ? "O titular não tem celular no cadastro: copie a mensagem e envie por outro meio."
+        : !m.disponivel
+          ? "O Messenger não está disponível agora: copie a mensagem."
+          : m.janela
+            ? `Vai pelo Messenger para ${m.telefone}, na conversa do cliente (ele escreveu nas últimas 24 h).`
+            : m.modelo
+              ? `Vai pelo Messenger para ${m.telefone} no modelo aprovado pela Meta (o cliente não escreveu nas últimas 24 h).`
+              : `O cliente (${m.telefone}) não escreveu nas últimas 24 h e o WhatsApp só deixa mandar texto livre dentro dessa janela. Até o modelo ser aprovado na Meta, copie a mensagem.`;
     return (
         <Janela
             titulo="Link de pagamento"
@@ -509,15 +542,15 @@ function JanelaLink({ link, teste, onFechar, avisar }: { link: LinkPag; teste: b
                     <button type="button" className={BTN_SEC} onClick={onFechar}>
                         Voltar
                     </button>
-                    <a className={BTN_PRI} href={wa} target="_blank" rel="noreferrer">
-                        <IconBrandWhatsapp size={18} /> Abrir no WhatsApp
-                    </a>
+                    <button type="button" className={BTN_PRI} disabled={!podeEnviar || enviando} onClick={() => void enviar()}>
+                        <IconSend size={18} /> {enviando ? "Enviando…" : "Enviar pelo Messenger"}
+                    </button>
                 </>
             }
         >
             <div>
                 <span className={ROTULO}>Mensagem</span>
-                <div className="whitespace-pre-wrap break-words rounded-xl bg-[#F1F4F8] px-3.5 py-3 text-[14.5px] dark:bg-[#1C2334]">{link.mensagem}</div>
+                <div className="whitespace-pre-wrap break-words rounded-xl bg-[#F1F4F8] px-3.5 py-3 text-[14.5px] leading-relaxed dark:bg-[#1C2334]">{link.mensagem}</div>
             </div>
             <div className="flex flex-wrap gap-2">
                 <button type="button" className={BTN_PEQ} onClick={() => void copiar(link.mensagem, "Mensagem")}>
@@ -532,8 +565,8 @@ function JanelaLink({ link, teste, onFechar, avisar }: { link: LinkPag; teste: b
             </div>
             <div className={NOTA}>
                 <span>
-                    O cliente paga por Pix ou BolePix do Sicredi, sem multa e juros{teste ? ". Contrato de teste: o dinheiro do Pix entra de verdade na conta Sicredi, mas a parcela só baixa no histórico" : ", e a baixa é automática"}. O link
-                    vale 3 dias. &quot;Abrir no WhatsApp&quot; usa o WhatsApp deste computador ou celular.
+                    {situacao} O cliente paga por Pix ou BolePix do Sicredi, sem multa e juros
+                    {teste ? ". Contrato de teste: o dinheiro do Pix entra de verdade na conta Sicredi, mas a parcela só baixa no histórico" : ", e a baixa é automática"}. O link vale 3 dias.
                 </span>
             </div>
         </Janela>
