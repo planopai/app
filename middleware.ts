@@ -231,6 +231,10 @@ export async function middleware(req: NextRequest) {
     async function fetchWhoami() {
         if (!hasAuthCookie) return { uid: 0, userName: "" };
 
+        // 08/12/2026: limite de 15 s. Com o servidor principal travado, antes a página ficava presa até dar erro 504;
+        // agora volta para o login, que entra em contingência (modo reserva).
+        const controle = new AbortController();
+        const limite = setTimeout(() => controle.abort(), 15000);
         try {
             const r1 = await fetch(`${origin}/api/php/pai_api.php?action=whoami`, {
                 headers: {
@@ -238,6 +242,7 @@ export async function middleware(req: NextRequest) {
                     cookie: cookieHeader,
                 },
                 cache: "no-store",
+                signal: controle.signal,
             });
             const t1 = await r1.text();
             let who: any = null;
@@ -255,6 +260,8 @@ export async function middleware(req: NextRequest) {
             return { uid, userName };
         } catch {
             return { uid: 0, userName: "" };
+        } finally {
+            clearTimeout(limite);
         }
     }
 

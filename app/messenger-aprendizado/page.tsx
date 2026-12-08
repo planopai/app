@@ -5,9 +5,12 @@
  * O Claude analisa o que aconteceu (toda noite pelo cron, ou no botão "Analisar agora") e propõe:
  * lições (regras curtas por habilidade), rascunhos de documento para a Base, exemplos de bons atendimentos e cenários de teste.
  * Nada entra na Aurora sem aprovação aqui. Acesso: página "Messenger · Configurações". Servidor: messenger.php (apr_*).
+ * 08/12/2026: aba "Regras descumpridas" (aurora_34.php?action=descumpridas): quantas vezes cada regra foi descumprida,
+ * contando os bloqueios do código antes de enviar e os erros repetidos que a análise viu; e motivo ao rejeitar uma lição
+ * (já coberta por lição, já coberta por documento da Base, contraria a Base, outro), usado pela análise como filtro.
  */
 import React, { useCallback, useEffect, useState } from "react";
-import { msgGet, msgPost } from "@/components/messenger/api";
+import { API_BASE, apiJson, msgGet, msgPost } from "@/components/messenger/api";
 
 type Licao = { id: number; tipo: "licao" | "documento"; habilidade: string; titulo: string | null; texto: string; descricao: string | null; motivo: string | null; status: string; criado_em: string; decidido_em: string | null; por: string | null };
 type Exemplo = { id: number; intencao: string; titulo: string; resumo: string; dialogo: string; motivo: string | null; status: string; criado_em: string };
@@ -15,6 +18,11 @@ type Cenario = { id: number; titulo: string; persona: string; regras: string; ma
 type Feedback = { id: number; util: number; motivo: string | null; criado_em: string; analisado: number; texto: string; por: string | null };
 type Conflito = { tipo: "regra_fixa" | "base" | "licao" | "comando"; id: number; referencia: string; explicacao: string };
 type Conferencia = { conflitos: Conflito[]; observacao: string; salvo?: boolean };
+type Caso = { id: number; origem: "filtro" | "analise"; atendimento_id: number | null; conversa_id: number | null; trecho: string; em: string | null };
+type Descumprida = { tipo: string; ref: string; titulo: string; total: number; filtro: number; analise: number; ultimo: string | null; casos: Caso[] };
+type Recusa = { id: number; motivo: "" | "licao" | "documento" | "contraria_base" | "outro"; ref: string };
+const A34_API = `${API_BASE}/aurora_34.php`;
+const MOTIVOS_RECUSA: [Recusa["motivo"], string][] = [["licao", "Já coberta por uma lição"], ["documento", "Já coberta por um documento da Base"], ["contraria_base", "Contraria a Base"], ["outro", "Outro motivo"]];
 type Dados = { instalado: boolean; claude?: boolean; ultima_analise?: string | null; licoes?: Licao[]; exemplos?: Exemplo[]; cenarios?: Cenario[]; feedback?: Feedback[] };
 
 const HABILIDADES: Record<string, string> = { geral: "Geral", falecimento: "Falecimento", velorio: "Velório", coroa: "Coroa", vendas: "Vendas", cobranca: "Cobrança", duvidas: "Dúvidas", reclamacao: "Reclamação" };
@@ -41,7 +49,11 @@ function Copiar({ texto, rotuloBotao }: { texto: string; rotuloBotao: string }) 
 
 export default function AprendizadoAuroraPage() {
     const [d, setD] = useState<Dados | null>(null);
-    const [aba, setAba] = useState<"comandos" | "licoes" | "base" | "exemplos" | "cenarios" | "equipe">("comandos");
+    const [aba, setAba] = useState<"comandos" | "licoes" | "descumpridas" | "base" | "exemplos" | "cenarios" | "equipe">("comandos");
+    const [desc, setDesc] = useState<{ instalado: boolean; itens: Descumprida[] } | null>(null);
+    const [dias, setDias] = useState(7);
+    const [abertos, setAbertos] = useState<string[]>([]);
+    const [recusa, setRecusa] = useState<Recusa | null>(null);
     const [cmdTexto, setCmdTexto] = useState("");
     const [cmdHab, setCmdHab] = useState("geral");
     const [conf, setConf] = useState<Conferencia | null>(null);
@@ -61,6 +73,36 @@ export default function AprendizadoAuroraPage() {
     useEffect(() => {
         carregar();
     }, [carregar]);
+    const carregarDesc = useCallback(async () => {
+        try {
+            const j = await apiJson(`${A34_API}?action=descumpridas&dias=${dias}&_=${Date.now()}`);
+            setDesc(j.dados);
+        } catch (e: any) {
+            setErro(e.message);
+        }
+    }, [dias]);
+    useEffect(() => {
+        if (aba === "descumpridas") { carregarDesc(); }
+    }, [aba, carregarDesc]);
+    // rejeitar lição com motivo (08/12/2026): primeiro a decisão no messenger.php, depois o motivo no aurora_34.php
+    const rejeitarComMotivo = async () => {
+        if (!recusa || !recusa.motivo) return;
+        setErro("");
+        setMsg("");
+        try {
+            await msgPost("apr_decidir", { tipo: "licao", id: recusa.id, decisao: "rejeitada" });
+            try {
+                await apiJson(`${A34_API}?action=recusa_motivo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: recusa.id, motivo: recusa.motivo, ref: recusa.ref }) });
+            } catch (e: any) {
+                setErro(`Lição rejeitada, mas o motivo não foi gravado: ${e.message}`);
+            }
+            setRecusa(null);
+            await carregar();
+        } catch (e: any) {
+            setErro(e.message);
+        }
+    };
+    const refObrigatoria = recusa?.motivo === "licao" ? !/\d/.test(recusa.ref) : recusa?.motivo === "documento" ? !/^\s*d\s*\d{1,3}\s*$/i.test(recusa.ref) : false;
     const decidir = async (tipo: "licao" | "exemplo" | "cenario", id: number, decisao: string, extra: Record<string, string> = {}) => {
         setErro("");
         try {
@@ -118,6 +160,7 @@ export default function AprendizadoAuroraPage() {
     const docs = (d?.licoes || []).filter((l) => l.tipo === "documento");
     const pend: Record<string, number> = {
         comandos: 0,
+        descumpridas: 0,
         licoes: licoes.filter((l) => l.status === "proposta").length,
         base: docs.filter((l) => l.status === "proposta").length,
         exemplos: (d?.exemplos || []).filter((e) => e.status === "proposto").length,
@@ -142,7 +185,7 @@ export default function AprendizadoAuroraPage() {
                 {msg && <p className="rounded-xl border border-[#B3CE52] bg-[#EEF5D6] px-4 py-2 text-[14px] font-bold text-[#2F4207]">{msg}</p>}
                 {erro && <p className="rounded-xl bg-[#FDECEA] px-4 py-2 text-[14px] font-bold text-[#B42318]">{erro}</p>}
                 <div className="flex flex-wrap gap-2">
-                    {([["comandos", "Comandos da Gestão"], ["licoes", "Lições"], ["base", "Para a Base"], ["exemplos", "Exemplos"], ["cenarios", "Cenários de teste"], ["equipe", "Avaliações da equipe"]] as const).map(([k, n]) => (
+                    {([["comandos", "Comandos da Gestão"], ["licoes", "Lições"], ["descumpridas", "Regras descumpridas"], ["base", "Para a Base"], ["exemplos", "Exemplos"], ["cenarios", "Cenários de teste"], ["equipe", "Avaliações da equipe"]] as const).map(([k, n]) => (
                         <button key={k} type="button" onClick={() => setAba(k)} aria-pressed={aba === k} className={`h-10 rounded-full px-4 text-[14.5px] ${aba === k ? "bg-[#E3EFC0] font-extrabold text-[#2F4207]" : "bg-white font-bold dark:bg-[#232B3F]"}`}>{n}{pend[k] ? <span className="ml-1.5 rounded-full bg-[#C9A21E] px-1.5 text-[12px] text-white">{pend[k]}</span> : null}</button>
                     ))}
                 </div>
@@ -210,14 +253,69 @@ export default function AprendizadoAuroraPage() {
                                         <>
                                             <select aria-label="Habilidade" className="h-10 rounded-xl border border-[#E1E5EC] bg-white px-2 text-[14px] dark:border-white/15 dark:bg-[#1C2334]" value={edicao[`hab${l.id}`] ?? l.habilidade} onChange={(e) => setEdicao((x) => ({ ...x, [`hab${l.id}`]: e.target.value }))}>{Object.entries(HABILIDADES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
                                             <button type="button" className={`${btn} bg-[#4C9A2A] text-white`} onClick={() => decidir("licao", l.id, "aprovada", { habilidade: edicao[`hab${l.id}`] ?? l.habilidade })}>Aprovar</button>
-                                            <button type="button" className={`${btn} border border-[#C9D1DE] text-[#B42318] dark:border-white/25`} onClick={() => decidir("licao", l.id, "rejeitada")}>Rejeitar</button>
+                                            <button type="button" className={`${btn} border border-[#C9D1DE] text-[#B42318] dark:border-white/25`} onClick={() => setRecusa({ id: l.id, motivo: "", ref: "" })}>Rejeitar</button>
                                         </>
                                     )}
                                     {l.status === "aprovada" && <button type="button" className={`${btn} border border-[#C9D1DE] dark:border-white/25`} onClick={() => decidir("licao", l.id, "desativada")}>Desativar</button>}
                                     {l.status === "desativada" && <button type="button" className={`${btn} border border-[#C9D1DE] dark:border-white/25`} onClick={() => decidir("licao", l.id, "aprovada")}>Reativar</button>}
                                 </div>
+                                {recusa?.id === l.id && (
+                                    <div className="mt-3 rounded-xl bg-[#F6F8FB] p-3 dark:bg-[#1C2334]">
+                                        <div className={rotulo}>Por que rejeitar?</div>
+                                        <p className="mt-1 text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">A análise usa o motivo: proposta parecida com uma lição "já coberta" passa a contar como regra descumprida, em vez de voltar como lição nova.</p>
+                                        <div className="mt-2 flex flex-wrap gap-2">
+                                            {MOTIVOS_RECUSA.map(([k, n]) => (
+                                                <button key={k} type="button" aria-pressed={recusa.motivo === k} onClick={() => setRecusa({ ...recusa, motivo: k, ref: k === recusa.motivo ? recusa.ref : "" })} className={`${btn} ${recusa.motivo === k ? "bg-[#313C55] text-white dark:bg-[#3D6A99]" : "border border-[#C9D1DE] bg-white dark:border-white/25 dark:bg-transparent"}`}>{n}</button>
+                                            ))}
+                                        </div>
+                                        {(recusa.motivo === "licao" || recusa.motivo === "documento") && (
+                                            <input className="mt-2 h-11 w-full max-w-[260px] rounded-xl border-0 bg-white px-3 text-[16px] focus:ring-2 focus:ring-[#3D6A99]/20 dark:bg-[#232B3F]" placeholder={recusa.motivo === "licao" ? "Número da lição (ex.: 404)" : "Código do documento (ex.: D32)"} value={recusa.ref} onChange={(e) => setRecusa({ ...recusa, ref: e.target.value })} />
+                                        )}
+                                        <div className="mt-2 flex flex-wrap gap-2">
+                                            <button type="button" className={`${btn} border border-[#C9D1DE] dark:border-white/25`} onClick={() => setRecusa(null)}>Voltar</button>
+                                            <button type="button" disabled={!recusa.motivo || refObrigatoria} className={`${btn} bg-[#B42318] text-white`} onClick={rejeitarComMotivo}>Rejeitar</button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         ))}
+                    </div>
+                )}
+
+                {d && aba === "descumpridas" && (
+                    <div className="flex flex-col gap-3">
+                        <p className="text-[14px] text-[#5B6478] dark:text-[#AEB9CF]">Quantas vezes cada regra foi descumprida: o que o código corrigiu antes de enviar (abertura repetindo o cliente, mais de uma pergunta, aviso de encerramento) ou deixou de enviar (resposta a "Ok", agradecimento ou emoji), e os erros repetidos que a análise viu de regras que já existem. Regra que aparece muito mostra o que precisa ir para o código.</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {[7, 15, 30].map((n) => (
+                                <button key={n} type="button" aria-pressed={dias === n} onClick={() => setDias(n)} className={`h-10 rounded-full px-4 text-[14px] ${dias === n ? "bg-[#E3EFC0] font-extrabold text-[#2F4207]" : "bg-white font-bold dark:bg-[#232B3F]"}`}>{n} dias</button>
+                            ))}
+                            <button type="button" className={`${btn} border border-[#C9D1DE] dark:border-white/25`} onClick={carregarDesc}>Atualizar</button>
+                        </div>
+                        {!desc && <p>Carregando…</p>}
+                        {desc && !desc.instalado && <p className={cartao}>Falta criar no banco a tabela <b>chat_ia_reincidencias</b> (SQL de 08/12/2026). Sem ela a Aurora já segue as regras novas, só não conta as reincidências.</p>}
+                        {desc?.instalado && !desc.itens.length && <p className={cartao}>Nenhuma regra descumprida neste período.</p>}
+                        {desc?.itens.map((it) => {
+                            const chave = `${it.tipo}:${it.ref}`;
+                            const aberto = abertos.includes(chave);
+                            return (
+                                <div key={chave} className={cartao}>
+                                    <div className="flex flex-wrap items-start gap-3">
+                                        <span className="rounded-lg bg-[#313C55] px-2.5 py-1 text-[16px] font-extrabold text-white dark:bg-[#3D6A99]">{it.total}×</span>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="break-words text-[15px] font-bold">{it.titulo}</p>
+                                            <p className="mt-0.5 text-[12.5px] text-[#6B7488]">{it.filtro ? `${it.filtro} corrigida(s) pelo código` : ""}{it.filtro && it.analise ? " · " : ""}{it.analise ? `${it.analise} vista(s) pela análise` : ""} · última {dt(it.ultimo)}</p>
+                                        </div>
+                                        <button type="button" className={`${btn} border border-[#C9D1DE] dark:border-white/25`} onClick={() => setAbertos((x) => (aberto ? x.filter((k) => k !== chave) : [...x, chave]))}>{aberto ? "Fechar casos" : "Ver casos"}</button>
+                                    </div>
+                                    {aberto && it.casos.map((c) => (
+                                        <div key={c.id} className="mt-2 border-t border-[#EEF0F3] pt-2 text-[13.5px] dark:border-white/10">
+                                            <span className="text-[12px] text-[#6B7488]">{dt(c.em)} · {c.origem === "filtro" ? "código" : "análise"}{c.atendimento_id ? ` · atendimento ${c.atendimento_id}` : ""}{c.conversa_id ? ` · conversa ${c.conversa_id}` : ""}</span>
+                                            <p className="mt-0.5 whitespace-pre-wrap break-words italic text-[#4A5468] dark:text-[#C9D1DE]">{c.trecho}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
 

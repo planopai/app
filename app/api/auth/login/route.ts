@@ -623,7 +623,7 @@ export async function POST(req: NextRequest) {
             usuarioFallback.usuario ?? usuario
         ).trim();
 
-        return respostaLoginSucesso({
+        const resContingencia = respostaLoginSucesso({
             usuarioLogin,
             nomeOriginal: String(
                 usuarioFallback.nome ?? usuarioLogin
@@ -632,6 +632,18 @@ export async function POST(req: NextRequest) {
             phpSess: null,
             modo: "contingencia",
         });
+
+        // 08/12/2026: entrou em contingência (servidor principal fora) → liga o modo reserva neste navegador.
+        // Assim o porteiro não fica pedindo login de novo ao PHP fora do ar e as telas leem da reserva.
+        // Só acontece em falha técnica do servidor principal; senha errada nunca chega aqui.
+        resContingencia.cookies.set("pai_reserva_simular", "1", {
+            path: "/",
+            httpOnly: false,
+            sameSite: "lax",
+            secure: process.env.NODE_ENV === "production",
+            maxAge: 4 * 60 * 60,
+        });
+        return resContingencia;
     } catch (e) {
         if (process.env.NODE_ENV !== "production") {
             console.error("[auth] erro:", e);
