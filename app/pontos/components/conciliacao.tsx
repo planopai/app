@@ -8,7 +8,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { IconBuildingStore, IconCheck, IconPhoto, IconPlus, IconPrinter, IconRefresh, IconX } from '@tabler/icons-react';
-import { TopoPagina } from '@/components/shell/ModuloHub';
+import { GRADE_CARTOES, TopoPagina } from '@/components/shell/ModuloHub';
 import {
     api,
     brl,
@@ -68,6 +68,7 @@ const SIT: Record<string, [string, string]> = {
     PIX_PEND: ['Pix aguardando', S_AVISO],
 };
 const TH = 'px-3 py-2.5 text-left text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#5B6478] dark:text-[#AEB9CF] whitespace-nowrap';
+const TITULO_SEC = 'text-[13px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478] dark:text-[#AEB9CF]';
 const TD = 'px-3 py-2.5 text-[14px] align-top border-t border-[#EEF2F7] dark:border-white/[0.06]';
 
 /* ============================== página ============================== */
@@ -121,84 +122,104 @@ export function TelaPontos() {
     const nConferir = d ? d.recebimentos.filter((r) => r.situacao === 'INFORMADA').length : 0;
     const nBaixar = d ? d.recebimentos.filter((r) => r.situacao === 'CONFERIDA').length : 0;
 
+    const abas: [Aba, string, number][] = [
+        ['conferir', 'Recebimentos', nConferir + nBaixar],
+        ['repasses', 'Repasses', d?.repasses.length ?? 0],
+        ['acerto', 'Acerto do mês', 0],
+        ['cadastro', 'Ajudas de custo e limites', 0],
+    ];
+
     return (
-        <div className="flex flex-col gap-5">
-            <TopoPagina
-                Icone={IconBuildingStore}
-                titulo="Conciliação dos pontos"
-                acoes={
-                    <button type="button" className={BTN_SEC} onClick={() => void verificar(false)}>
-                        <IconRefresh size={18} /> Verificar baixas na Unymos
-                    </button>
-                }
-            />
-            {erro ? <div className={ERRO}>{erro}</div> : null}
-            {d?.avisos.length ? (
-                <div className={`${NOTA} bg-[#FCF3CC] dark:bg-[#F2CB3F]/15`}>
-                    <b>Atenção:</b> {d.avisos.join(' · ')}
-                </div>
-            ) : null}
-
-            {d ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    {d.pontos.map((p) => (
-                        <div key={p.ponto.id} className={`${CARTAO} flex flex-col gap-1 p-4 ${p.avisos.length ? 'shadow-[inset_5px_0_0_#F2CB3F]' : ''}`}>
-                            <span className="text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478]">
-                                {p.ponto.nome} · {p.ponto.cidade}
-                            </span>
-                            <span className="text-[24px] font-extrabold">{brl(p.com_ponto)}</span>
-                            <span className={SUB}>
-                                com o ponto · {p.quantidade} parcela(s) em {mesBR(p.competencia)} · falta repassar {brl(p.falta_repassar)}
-                            </span>
-                            <span className={SUB}>Último repasse: {p.ultimo_repasse ? dataBR(p.ultimo_repasse) : 'nenhum'}</span>
-                            {!p.ligado ? <span className="text-[12.5px] font-bold text-[#B42318]">Sem login ligado (Configurações › Pontos)</span> : null}
-                            {p.avisos.map((a) => (
-                                <span key={a} className="text-[12.5px] font-bold text-[#7A5D00]">
-                                    {a}
-                                </span>
-                            ))}
-                        </div>
-                    ))}
-                    <div className={`${CARTAO} flex flex-col gap-1 bg-[#FFF7D6] p-4 dark:bg-[#F2CB3F]/10`}>
-                        <span className="text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#6B4E00]">Para fazer</span>
-                        <span className="text-[22px] font-extrabold">
-                            {nConferir} para conferir · {nBaixar} para baixar
+        <div className="min-h-[100dvh] bg-[#F6F8FB] pb-[calc(6rem+env(safe-area-inset-bottom))] text-[#313C55] [contain:inline-size] dark:bg-[#161C2A] dark:text-white lg:pb-12">
+            <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-5 sm:px-6 lg:px-10 lg:py-8">
+                <TopoPagina
+                    Icone={IconBuildingStore}
+                    titulo="Conciliação dos pontos"
+                    acoes={
+                        <button type="button" className={BTN_SEC} onClick={() => void verificar(false)}>
+                            <IconRefresh size={18} /> Verificar baixas na Unymos
+                        </button>
+                    }
+                />
+                {erro ? <div className={ERRO}>{erro}</div> : null}
+                {d?.avisos.length ? (
+                    <div className={`${NOTA} bg-[#FCF3CC] dark:bg-[#F2CB3F]/15`}>
+                        <span>
+                            <b>Atenção:</b> {d.avisos.join(' · ')}
                         </span>
-                        <span className={SUB}>{d.repasses.length} repasse(s) para conferir</span>
                     </div>
-                </div>
-            ) : null}
-
-            <div className="flex flex-wrap items-center gap-2">
-                {(
-                    [
-                        ['conferir', `Recebimentos (${nConferir + nBaixar})`],
-                        ['repasses', `Repasses (${d?.repasses.length ?? 0})`],
-                        ['acerto', 'Acerto do mês'],
-                        ['cadastro', 'Ajudas de custo e limites'],
-                    ] as [Aba, string][]
-                ).map(([k, t]) => (
-                    <button key={k} type="button" className={PILULA(aba === k)} onClick={() => setAba(k)}>
-                        {t}
-                    </button>
-                ))}
-                {d && (aba === 'conferir' || aba === 'repasses') ? (
-                    <select className={`${CAMPO_P} ml-auto w-auto`} value={filtro} onChange={(e) => setFiltro(Number(e.target.value))} aria-label="Ponto">
-                        <option value={0}>Todos os pontos</option>
-                        {d.pontos.map((p) => (
-                            <option key={p.ponto.id} value={p.ponto.id}>
-                                {p.ponto.nome}
-                            </option>
-                        ))}
-                    </select>
                 ) : null}
-            </div>
 
-            {d && aba === 'conferir' ? <AbaConferir d={d} filtro={filtro} acao={acao} /> : null}
-            {d && aba === 'repasses' ? <AbaRepasses d={d} filtro={filtro} acao={acao} /> : null}
-            {d && aba === 'acerto' ? <AbaAcerto pontos={d.pontos} avisar={avisar} recarregarPainel={carregar} /> : null}
-            {d && aba === 'cadastro' ? <AbaCadastro avisar={avisar} /> : null}
-            {aviso}
+                {d ? (
+                    <div className={GRADE_CARTOES}>
+                        {/* 09/12/2026: cartões no padrão das páginas (Tesouraria); o primeiro é o que falta fazer */}
+                        <button
+                            type="button"
+                            onClick={() => setAba('conferir')}
+                            className="flex min-w-0 flex-col gap-1 rounded-[18px] border border-[#313C55] bg-[#313C55] p-4 text-left text-white dark:border-[#3D6A99] dark:bg-[#3D6A99] lg:px-5 lg:py-[18px]"
+                        >
+                            <span className="text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#D6DCE8]">Para fazer</span>
+                            <span className="text-[21px] font-extrabold leading-tight tabular-nums sm:text-[26px]">{nConferir + nBaixar + d.repasses.length}</span>
+                            <span className="text-[12.5px] text-[#D6DCE8]">
+                                {nConferir} para conferir · {nBaixar} para baixar · {d.repasses.length} repasse(s)
+                            </span>
+                        </button>
+                        {d.pontos.map((p) => (
+                            <div
+                                key={p.ponto.id}
+                                className={`flex min-w-0 flex-col gap-1 rounded-[18px] border border-[#E3E8F0] bg-white p-4 dark:border-white/[0.12] dark:bg-[#232B3F] lg:px-5 lg:py-[18px] ${
+                                    p.avisos.length || !p.ligado ? 'shadow-[inset_5px_0_0_#F2CB3F]' : ''
+                                }`}
+                            >
+                                <span className="truncate text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478] dark:text-[#AEB9CF]" title={`${p.ponto.nome} · ${p.ponto.cidade}`}>
+                                    {p.ponto.nome.replace(/^caixa\s+/i, '')} · {p.ponto.cidade}
+                                </span>
+                                <span className="text-[21px] font-extrabold leading-tight tabular-nums sm:text-[26px]">{brl(p.com_ponto)}</span>
+                                <span className={SUB}>
+                                    com o ponto · {p.quantidade} parcela(s) em {mesBR(p.competencia)}
+                                </span>
+                                <span className={SUB}>
+                                    Falta repassar {brl(p.falta_repassar)} · último repasse {p.ultimo_repasse ? dataBR(p.ultimo_repasse) : 'nenhum'}
+                                </span>
+                                {!p.ligado ? <span className="text-[12.5px] font-bold text-[#B42318] dark:text-[#FF9C92]">Sem login ligado (Configurações › Pontos)</span> : null}
+                                {p.avisos.map((a) => (
+                                    <span key={a} className="text-[12.5px] font-bold text-[#7A5D00] dark:text-[#F2CB3F]">
+                                        {a}
+                                    </span>
+                                ))}
+                            </div>
+                        ))}
+                    </div>
+                ) : null}
+
+                <div className="flex flex-wrap gap-2" role="tablist">
+                    {abas.map(([k, t, n]) => (
+                        <button key={k} type="button" role="tab" aria-selected={aba === k} className={PILULA(aba === k)} onClick={() => setAba(k)}>
+                            {t}
+                            {n ? <span className={`ml-2 rounded-full px-1.5 text-[12px] ${aba === k ? 'bg-white/20' : 'bg-[#FCF3CC] text-[#7A5D00]'}`}>{n}</span> : null}
+                        </button>
+                    ))}
+                </div>
+                {d && (aba === 'conferir' || aba === 'repasses') ? (
+                    <label className="w-full sm:w-64">
+                        <span className="sr-only">Ponto</span>
+                        <select className={CAMPO_P} value={filtro} onChange={(e) => setFiltro(Number(e.target.value))}>
+                            <option value={0}>Todos os pontos</option>
+                            {d.pontos.map((p) => (
+                                <option key={p.ponto.id} value={p.ponto.id}>
+                                    {p.ponto.nome}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                ) : null}
+
+                {d && aba === 'conferir' ? <AbaConferir d={d} filtro={filtro} acao={acao} /> : null}
+                {d && aba === 'repasses' ? <AbaRepasses d={d} filtro={filtro} acao={acao} /> : null}
+                {d && aba === 'acerto' ? <AbaAcerto pontos={d.pontos} avisar={avisar} recarregarPainel={carregar} /> : null}
+                {d && aba === 'cadastro' ? <AbaCadastro avisar={avisar} /> : null}
+                {aviso}
+            </div>
         </div>
     );
 }
@@ -216,8 +237,10 @@ function AbaConferir({ d, filtro, acao }: { d: Painel; filtro: number; acao: (n:
     return (
         <>
             <div className={NOTA}>
-                Abra a foto e confira contrato, parcela, valor e carimbo. Depois dê a baixa na Unymos com a <b>data do recebimento no ponto</b> e marque como baixado. Se a
-                Unymos já mostrar a parcela paga, a baixa aparece aqui sozinha.
+                <span>
+                    Abra a foto e confira contrato, parcela, valor e carimbo. Depois dê a baixa na Unymos com a <b>data do recebimento no ponto</b> e marque como baixado. Se a
+                    Unymos já mostrar a parcela paga, a baixa aparece aqui sozinha.
+                </span>
             </div>
             <div className="flex flex-wrap gap-2">
                 <button type="button" className={BTN_PEQ_PRI} disabled={!ids.length} onClick={() => void lote('conferir')}>
@@ -327,7 +350,7 @@ function AbaConferir({ d, filtro, acao }: { d: Painel; filtro: number; acao: (n:
                 </table>
             </div>
 
-            <div className="text-[15px] font-extrabold">Últimos 15 dias (baixados, Pix pagos, recusados e cancelados)</div>
+            <div className={`${TITULO_SEC} mt-2`}>Últimos 15 dias (baixados, Pix pagos, recusados e cancelados)</div>
             <div className={`${CARTAO} overflow-x-auto`}>
                 <table className="w-full border-collapse">
                     <thead>
@@ -495,14 +518,14 @@ function AbaAcerto({ pontos, avisar, recarregarPainel }: { pontos: PontoResumo[]
     return (
         <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-end gap-2 print:hidden">
-                <select className={`${CAMPO_P} w-auto`} value={pid} onChange={(e) => { setPid(Number(e.target.value)); setComp(''); }} aria-label="Ponto">
+                <select className={`${CAMPO_P} sm:w-64`} value={pid} onChange={(e) => { setPid(Number(e.target.value)); setComp(''); }} aria-label="Ponto">
                     {pontos.map((p) => (
                         <option key={p.ponto.id} value={p.ponto.id}>
                             {p.ponto.nome} · {p.ponto.cidade}
                         </option>
                     ))}
                 </select>
-                <input type="month" className={`${CAMPO_P} w-auto`} value={a?.competencia ?? comp} onChange={(e) => setComp(e.target.value)} aria-label="Mês" />
+                <input type="month" className={`${CAMPO_P} sm:w-48`} value={a?.competencia ?? comp} onChange={(e) => setComp(e.target.value)} aria-label="Mês" />
                 <button type="button" className={BTN_PEQ} onClick={() => window.print()}>
                     <IconPrinter size={16} /> Imprimir
                 </button>
@@ -534,7 +557,7 @@ function AbaAcerto({ pontos, avisar, recarregarPainel }: { pontos: PontoResumo[]
                         </h2>
                         <span className={`${SELO} ${a.fechado ? S_OK : S_AVISO}`}>{a.fechado ? `Fechado em ${dataBR(a.fechado_em)}` : 'Em aberto'}</span>
                     </div>
-                    {a.pendencias.length && !a.fechado ? <div className={`${NOTA} bg-[#FCF3CC] print:hidden`}>Para fechar, falta: {a.pendencias.join(' · ')}</div> : null}
+                    {a.pendencias.length && !a.fechado ? <div className={`${NOTA} bg-[#FCF3CC] print:hidden dark:bg-[#F2CB3F]/15`}><span>Para fechar, falta: {a.pendencias.join(' · ')}</span></div> : null}
                     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
                         <QuadroAcerto a={a} />
                         <div className="flex flex-col gap-3">
@@ -656,8 +679,10 @@ function AbaCadastro({ avisar }: { avisar: (m: string) => void }) {
         <>
             <LancamentoFinanceiro avisar={avisar} />
             <div className={NOTA}>
-                As ajudas de custo são valores fixos por mês, além da comissão, descontados em todo acerto. Mudanças valem para os acertos ainda não fechados. O login de cada ponto e a
-                comissão ficam em Financeiro › Configurações › Pontos de recebimento.
+                <span>
+                    As ajudas de custo são valores fixos por mês, além da comissão, descontados em todo acerto. Mudanças valem para os acertos ainda não fechados. O login de cada ponto e a
+                    comissão ficam em Financeiro › Configurações › Pontos de recebimento.
+                </span>
             </div>
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 {pontos
