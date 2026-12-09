@@ -29,7 +29,8 @@ export type Acerto = {
     total: number; dinheiro: number; pix: number; comissao: number; comissao_regra: string; ajudas: { nome: string; valor: number }[]; total_ajudas: number;
     repasses_conferidos: number; repasses_pendentes: number; saldo: number; falta_repassar: number; pendencias: string[];
 };
-type Meu = { ponto: { nome: string; cidade: string }; nome: string; com_voce: number; acerto: Acerto; recebimentos: Receb[]; repasses: Repasse[] };
+type Visao = { ponto_id: number; pontos: { id: number; nome: string; cidade: string }[] };
+type Meu = { ponto: { nome: string; cidade: string }; nome: string; com_voce: number; acerto: Acerto; recebimentos: Receb[]; repasses: Repasse[]; visao?: Visao | null };
 type Tela = 'inicio' | 'receber' | 'repasse' | 'caixa';
 
 /* ============================== envio ============================== */
@@ -96,11 +97,12 @@ export function TelaPonto() {
     const [d, setD] = useState<Meu | null>(null);
     const [erro, setErro] = useState<string | null>(null);
     const [semPonto, setSemPonto] = useState<{ escritorio: boolean } | null>(null);
+    const [ver, setVer] = useState(0); // 09/12/2026: Gestão escolhe o ponto que quer ver (só ver)
     const { avisar, aviso } = useAviso();
 
     const carregar = useCallback(async () => {
         try {
-            const r = await fetch(`${URL_P}?action=meu&_=${Date.now()}`, { credentials: 'include', cache: 'no-store' });
+            const r = await fetch(`${URL_P}?action=meu${ver ? `&ver=${ver}` : ''}&_=${Date.now()}`, { credentials: 'include', cache: 'no-store' });
             if (r.status === 401) throw new SessaoExpirada('Sessão expirada.');
             const j = await r.json();
             if (j?.need_login) throw new SessaoExpirada('Sessão expirada.');
@@ -115,10 +117,11 @@ export function TelaPonto() {
             const m = mensagemErro(e, 'Não foi possível carregar. Confira a internet e tente de novo.');
             if (m) setErro(m);
         }
-    }, []);
+    }, [ver]);
     useEffect(() => {
         void carregar();
     }, [carregar]);
+    const soVer = !!d?.visao;
 
     const ir = (t: Tela) => {
         setTela(t);
@@ -156,10 +159,33 @@ export function TelaPonto() {
                 </div>
             ) : null}
             {!d && !erro ? <div className="p-6 text-center text-[17px] font-bold text-[#5B6478]">Carregando…</div> : null}
-            {d && tela === 'inicio' ? <Inicio d={d} ir={ir} /> : null}
+            {d?.visao ? (
+                <div className="flex flex-col gap-2 rounded-2xl border-2 border-[#F2CB3F] bg-[#FFF7D6] p-3 text-[#313C55] dark:bg-[#F2CB3F]/10 dark:text-white">
+                    <div className="text-[14px] font-extrabold">
+                        Vendo como: {d.ponto.nome} · {d.ponto.cidade}
+                    </div>
+                    <select
+                        className="h-11 w-full rounded-xl border-0 bg-white px-3 text-[15px] font-bold text-[#313C55] dark:bg-[#232B3F] dark:text-white"
+                        value={d.visao.ponto_id}
+                        onChange={(e) => {
+                            setVer(Number(e.target.value));
+                            setTela('inicio');
+                        }}
+                        aria-label="Ponto"
+                    >
+                        {d.visao.pontos.map((p) => (
+                            <option key={p.id} value={p.id}>
+                                {p.nome} · {p.cidade}
+                            </option>
+                        ))}
+                    </select>
+                    <div className="text-[13px]">Só para ver (Gestão): receber, enviar repasse e “Lancei errado” ficam desligados.</div>
+                </div>
+            ) : null}
+            {d && tela === 'inicio' ? <Inicio d={d} ir={ir} soVer={soVer} /> : null}
             {d && tela === 'receber' ? <Receber voltar={voltar} avisar={avisar} /> : null}
             {d && tela === 'repasse' ? <EnviarRepasse d={d} voltar={voltar} avisar={avisar} /> : null}
-            {d && tela === 'caixa' ? <MeuCaixa d={d} voltar={voltar} avisar={avisar} recarregar={carregar} /> : null}
+            {d && tela === 'caixa' ? <MeuCaixa d={d} voltar={voltar} avisar={avisar} recarregar={carregar} soVer={soVer} /> : null}
             {aviso}
         </div>
     );
@@ -183,7 +209,7 @@ function Cabecalho({ titulo, sub, voltar }: { titulo: string; sub?: string; volt
 
 /* ============================== início ============================== */
 
-function Inicio({ d, ir }: { d: Meu; ir: (t: Tela) => void }) {
+function Inicio({ d, ir, soVer = false }: { d: Meu; ir: (t: Tela) => void; soVer?: boolean }) {
     return (
         <>
             <div className="rounded-2xl bg-[#313C55] p-5 text-white">
@@ -197,14 +223,14 @@ function Inicio({ d, ir }: { d: Meu; ir: (t: Tela) => void }) {
                     </div>
                 </div>
             </div>
-            <button type="button" className={`${BTN_GRANDE} min-h-[84px] justify-start bg-[#00AEEC] text-[#0B2433]`} onClick={() => ir('receber')}>
+            <button type="button" disabled={soVer} className={`${BTN_GRANDE} min-h-[84px] justify-start bg-[#00AEEC] text-[#0B2433] disabled:opacity-40`} onClick={() => ir('receber')}>
                 <IconCash size={38} />
                 <span className="flex flex-col items-start leading-tight">
                     <span className="text-[22px]">Receber mensalidade</span>
                     <span className="text-[14px] font-bold">Dinheiro ou Pix para o PAI</span>
                 </span>
             </button>
-            <button type="button" className={`${BTN_GRANDE} min-h-[84px] justify-start bg-[#F2CB3F] text-[#313C55]`} onClick={() => ir('repasse')}>
+            <button type="button" disabled={soVer} className={`${BTN_GRANDE} min-h-[84px] justify-start bg-[#F2CB3F] text-[#313C55] disabled:opacity-40`} onClick={() => ir('repasse')}>
                 <IconArrowUp size={38} />
                 <span className="flex flex-col items-start leading-tight">
                     <span className="text-[22px]">Enviar repasse</span>
@@ -711,7 +737,7 @@ export function QuadroAcerto({ a }: { a: Acerto }) {
     );
 }
 
-function MeuCaixa({ d, voltar, avisar, recarregar }: { d: Meu; voltar: () => void; avisar: (m: string) => void; recarregar: () => Promise<void> }) {
+function MeuCaixa({ d, voltar, avisar, recarregar, soVer = false }: { d: Meu; voltar: () => void; avisar: (m: string) => void; recarregar: () => Promise<void>; soVer?: boolean }) {
     return (
         <>
             <Cabecalho titulo="Meu caixa" sub={`Acerto de ${mesBR(d.acerto.competencia)} · até agora`} voltar={voltar} />
@@ -724,7 +750,7 @@ function MeuCaixa({ d, voltar, avisar, recarregar }: { d: Meu; voltar: () => voi
                         key={r.id}
                         r={r}
                         acao={
-                            r.situacao === 'INFORMADA' && !r.cancel_pedido ? (
+                            !soVer && r.situacao === 'INFORMADA' && !r.cancel_pedido ? (
                                 <button
                                     type="button"
                                     className="mt-1 text-[14px] font-bold text-[#B42318] underline"

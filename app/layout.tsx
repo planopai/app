@@ -8,6 +8,7 @@ import { ActiveThemeProvider } from "@/components/active-theme";
 import AppShell from "@/components/app-shell";
 import OneSignalInit from "@/components/OneSignalInit";
 import RegisterSW from "@/components/RegisterSW";
+import VigiaServidor from "@/components/reserva/VigiaServidor";
 
 import { PermsDoUsuario } from "./_perms/PermsDoUsuario";
 
@@ -155,6 +156,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: SCRIPT_TEMA }} />
         <RegisterSW />
         <OneSignalInit />
+        <VigiaServidor />
 
         <ThemeProvider
           attribute="class"

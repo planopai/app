@@ -20,6 +20,8 @@ export async function POST() {
     // 27/10/2026 (segurança): apaga também o login assinado e o id, que o login grava e continuavam valendo após sair.
     res.cookies.set("pai_session", "", baseOpts);
     res.cookies.set("pai_uid", "", { ...baseOpts, httpOnly: false });
+    // 09/12/2026: servidor do login (ver lib/servidor-ativo.ts)
+    res.cookies.set("pai_servidor", "", baseOpts);
 
     return res;
 }

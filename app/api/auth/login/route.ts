@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 
 import { supabase } from "@/lib/supabase-server";
+import { COOKIE_SERVIDOR, servidorAtivo } from "@/lib/servidor-ativo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -355,6 +356,7 @@ function respostaLoginSucesso(params: {
     usuarioId?: number | null;
     phpSess?: string | null;
     modo: "primario" | "contingencia";
+    servidor?: string | null;
 }) {
     const {
         usuarioLogin,
@@ -362,6 +364,7 @@ function respostaLoginSucesso(params: {
         usuarioId = null,
         phpSess = null,
         modo,
+        servidor = null,
     } = params;
 
     const nomeExibicao = capitalizeFirst(nomeOriginal.trim());
@@ -414,6 +417,14 @@ function respostaLoginSucesso(params: {
             ...baseOpts,
             httpOnly: true,
         });
+    }
+
+    // 09/12/2026: servidor que fez o login (HostGator ou PC reserva). Se o sistema trocar de servidor,
+    // o VigiaServidor leva a pessoa ao login, porque a sessão do PHP não vale no outro servidor.
+    if (servidor) {
+        res.cookies.set(COOKIE_SERVIDOR, servidor, baseOpts);
+    } else {
+        res.cookies.set(COOKIE_SERVIDOR, "", { ...baseOpts, maxAge: 0 });
     }
 
     return res;
@@ -551,6 +562,7 @@ export async function POST(req: NextRequest) {
                         : null,
                     phpSess,
                     modo: "primario",
+                    servidor: await servidorAtivo(0),
                 });
             }
 

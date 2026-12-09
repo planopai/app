@@ -7,7 +7,8 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { IconBuildingStore, IconCheck, IconPhoto, IconPlus, IconPrinter, IconRefresh, IconX } from '@tabler/icons-react';
+import Link from 'next/link';
+import { IconBuildingStore, IconCheck, IconDeviceMobile, IconPhoto, IconPlus, IconPrinter, IconRefresh, IconX } from '@tabler/icons-react';
 import { GRADE_CARTOES, TopoPagina } from '@/components/shell/ModuloHub';
 import {
     api,
@@ -136,9 +137,16 @@ export function TelaPontos() {
                     Icone={IconBuildingStore}
                     titulo="Conciliação dos pontos"
                     acoes={
-                        <button type="button" className={BTN_SEC} onClick={() => void verificar(false)}>
-                            <IconRefresh size={18} /> Verificar baixas na Unymos
-                        </button>
+                        <>
+                            {d?.gestao ? (
+                                <Link href="/ponto" className={BTN_SEC}>
+                                    <IconDeviceMobile size={18} /> Ver a tela do ponto
+                                </Link>
+                            ) : null}
+                            <button type="button" className={BTN_SEC} onClick={() => void verificar(false)}>
+                                <IconRefresh size={18} /> Verificar baixas na Unymos
+                            </button>
+                        </>
                     }
                 />
                 {erro ? <div className={ERRO}>{erro}</div> : null}

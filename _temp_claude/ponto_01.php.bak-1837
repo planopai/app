@@ -1,0 +1,1398 @@
+<?php
+/**
+ * ponto_01.php — Pontos de Recebimento (Darci, Verbena…): lançamento das mensalidades pelo ponto, conferência,
+ * baixa e acerto do mês pelo escritório.                                                              08/12/2026
+ *
+ * Arquivo NOVO (não altera nenhum PHP existente). Usa o messenger_nucleo.php e o messenger_unymos.php (por ele)
+ * para buscar contratos e parcelas na Unymos e gerar o Pix (UnyFintech). Telas: /ponto (o ponto) e /pontos (escritório).
+ *
+ * REGRAS (decididas em 08/12/2026)
+ *  - O ponto só lança Dinheiro ou Pix para o PAI (QR na tela, pago direto à empresa; a baixa da Unymos é automática).
+ *  - Dinheiro exige a foto do canhoto carimbado. O lançamento NÃO é baixa: a parcela fica "Informada"; a régua de
+ *    lembretes (aurora_22.php) deixa de cobrar, mas o contrato só fica em dia depois da conferência e da baixa.
+ *  - O escritório confere todo dia (quem conferir fica registrado): Conferida → Baixada (marcada à mão depois da baixa
+ *    na Unymos, ou automática quando a Unymos já mostra a parcela paga). Recusa e cancelamento reabrem a parcela.
+ *  - Repasse (depósito, Pix para o PAI ou entrega na sede) fica "Aguardando conferência" até o escritório confirmar.
+ *  - Acerto do mês: mensalidades (dinheiro + Pix PAI) − comissão do ponto − ajudas de custo − repasses conferidos,
+ *    somado ao saldo anterior. Saldo negativo (repassou a mais) vira crédito no mês seguinte; positivo continua devido.
+ *    Só fecha sem nada pendente; reabrir é da Gestão e só o último acerto fechado.
+ *
+ * ACESSO
+ *  - O ponto: usuário ligado a um ponto ativo (fin_ponto.usuario_id, em Financeiro › Configurações › Pontos).
+ *  - Escritório: Gestão ou página "pontos-conciliacao". Ajudas de custo e limites: Gestão ou "fin-config".
+ *
+ * AÇÕES (?action=)
+ *  Ponto      GET  meu · buscar (q) · contrato (n) · foto (tipo, id)
+ *  Todos      GET  pendentes_contrato (n) — aviso no atendimento, na OS e na ficha do contrato (09/12/2026)
+ *             POST receber (multipart: dados + foto, ou JSON no Pix) · pix_situacao · pix_cancelar · repasse (multipart)
+ *                  pedir_cancelamento
+ *  Escritório GET  painel · acerto (ponto_id, comp) · config · contas
+ *             POST conferir (ids, baixado) · baixado (ids) · recusar (id, motivo) · cancelamento_decidir (id, aprovar, obs)
+ *                  verificar · repasse_conferir (id, valor, conta_id) · repasse_recusar (id, motivo)
+ *                  acerto_fechar (ponto_id, comp) · acerto_reabrir (ponto_id, comp) · ajuda_salvar · limites
+ *             GET  fin_cfg · POST fin_cfg_salvar (Gestão) — comissão e ajudas no Contas a Pagar, desligado até a virada (09/12/2026)
+ *
+ * Tabelas: fin_ponto_receb, fin_ponto_receb_parcela, fin_ponto_repasse, fin_ponto_ajuda, fin_ponto_acerto
+ * e as colunas fin_ponto.limite_saldo / limite_dias (SQL de 08/12/2026). Fotos em /home2/pla48587/fin_anexos/pontos.
+ * Tudo vai para o fin_log. Nada é apagado: recusa e cancelamento mudam a situação, com quem e o motivo.
+ */
+
+header('Content-Type: application/json; charset=utf-8');
+
+$allowedOrigins = [
+    'https://app.planoassistencialintegrado.com.br',
+    'https://pai.planoassistencialintegrado.com.br',
+    'https://planoassistencialintegrado.com.br',
+    'https://club.planoassistencialintegrado.com.br',
+    'https://www.planoassistencialintegrado.com.br',
+];
+$origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
+    header_remove('Access-Control-Allow-Origin');
+    header_remove('Access-Control-Allow-Credentials');
+    header("Access-Control-Allow-Origin: {$origin}");
+    header('Access-Control-Allow-Credentials: true');
+    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, X-Requested-With, Authorization, Cache-Control, Pragma, Expires');
+    header('Access-Control-Max-Age: 86400');
+    header('Vary: Origin');
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+    if ($origin === '' || !in_array($origin, $allowedOrigins, true)) { http_response_code(403); exit; }
+    http_response_code(204); exit;
+}
+header('Cache-Control: no-cache, no-store, must-revalidate');
+header('Pragma: no-cache');
+header('Expires: 0');
+
+function p01Resp(bool $erro, string $msg, $dados = null, int $status = 200, array $extra = []): void
+{
+    http_response_code($status);
+    echo json_encode(array_merge(['erro' => $erro, 'msg' => $msg, 'dados' => $dados], $extra), JSON_UNESCAPED_UNICODE);
+    if (function_exists('msgRodarTarefasDepois')) {
+        msgRodarTarefasDepois(); // 09/12/2026: recibo do WhatsApp sai depois da resposta
+    }
+    exit;
+}
+
+register_shutdown_function(function () {
+    $e = error_get_last();
+    if ($e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        error_log('[ponto_01] fatal: ' . $e['message'] . ' @ ' . $e['file'] . ':' . $e['line']);
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        echo json_encode(['erro' => true, 'msg' => 'Erro interno no servidor.'], JSON_UNESCAPED_UNICODE);
+    }
+});
+
+if (!is_file(__DIR__ . '/messenger_nucleo.php')) {
+    p01Resp(true, 'Arquivo ausente no servidor: messenger_nucleo.php.', null, 500);
+}
+require_once __DIR__ . '/messenger_nucleo.php'; // inclui o pai_sessao.php, o banco e as funções da Unymos
+date_default_timezone_set('America/Bahia');
+
+if (!function_exists('paiProtecaoUsuario') || !function_exists('msgUnyContrato')) {
+    p01Resp(true, 'Sistema em manutenção. Tente novamente em alguns minutos.', null, 503);
+}
+
+$metodo = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($metodo === 'POST' && $origin !== '' && !in_array($origin, $allowedOrigins, true)) {
+    p01Resp(true, 'Origem não autorizada.', null, 403);
+}
+
+$eu = paiProtecaoUsuario();
+if ($eu === null) {
+    p01Resp(true, 'Sessão expirada. Faça login novamente.', null, 401, ['need_login' => 1]);
+}
+$euId = (int) ($eu['id'] ?? 0);
+$paginas = (array) ($eu['paginas'] ?? []);
+$euGestao = strtolower(trim((string) ($eu['cargo'] ?? ''))) === 'adm' || in_array('gestao', $paginas, true);
+$euEscritorio = $euGestao || in_array('pontos-conciliacao', $paginas, true);
+$euConfig = $euGestao || in_array('fin-config', $paginas, true);
+
+const P01_FOTOS = '/home2/pla48587/fin_anexos/pontos';
+const P01_ATIVAS = "('INFORMADA','CONFERIDA','BAIXADA','PIX_PAGO')";   // contam no acerto
+const P01_EM_ABERTO = "('PIX_PEND','INFORMADA','CONFERIDA')";          // seguram a parcela (não deixa lançar de novo)
+
+// ---------------------------------------------------------------- utilidades
+
+function p01Entrada(): array
+{
+    static $in = null;
+    if ($in === null) {
+        if (isset($_POST['dados'])) {
+            $in = json_decode((string) $_POST['dados'], true);
+        } else {
+            $raw = (string) file_get_contents('php://input');
+            $in = $raw !== '' ? json_decode($raw, true) : [];
+        }
+        if (!is_array($in)) {
+            $in = [];
+        }
+    }
+    return $in;
+}
+
+function p01Txt($v, int $max = 255): ?string
+{
+    $s = trim(preg_replace('/\s+/u', ' ', (string) ($v ?? '')));
+    return $s === '' ? null : mb_substr($s, 0, $max);
+}
+
+function p01Num($v): ?float
+{
+    if ($v === null || $v === '') {
+        return null;
+    }
+    if (is_int($v) || is_float($v)) {
+        return round((float) $v, 2);
+    }
+    $s = str_replace(['R$', ' ', "\u{00A0}"], '', (string) $v);
+    if (strpos($s, ',') !== false) {
+        $s = str_replace('.', '', $s);
+        $s = str_replace(',', '.', $s);
+    }
+    if (!is_numeric($s)) {
+        p01Resp(true, 'Valor inválido: ' . (string) $v, null, 400);
+    }
+    return round((float) $s, 2);
+}
+
+function p01Id($v): ?int
+{
+    $n = (int) ($v ?? 0);
+    return $n > 0 ? $n : null;
+}
+
+function p01Brl(float $v): string
+{
+    return 'R$ ' . number_format($v, 2, ',', '.');
+}
+
+function p01Comp($v): string
+{
+    $s = trim((string) ($v ?? ''));
+    if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $s)) {
+        p01Resp(true, 'Mês inválido.', null, 400);
+    }
+    return $s;
+}
+
+function p01MesSeguinte(string $comp): string
+{
+    return date('Y-m', strtotime($comp . '-01 +1 month'));
+}
+
+function p01Log(PDO $pdo, string $tabela, ?int $id, string $acao, $dados = null): void
+{
+    global $euId;
+    try {
+        $pdo->prepare('INSERT INTO fin_log (tabela, registro_id, acao, dados, usuario_id) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$tabela, $id, $acao, $dados === null ? null : json_encode($dados, JSON_UNESCAPED_UNICODE), $euId ?: null]);
+    } catch (Throwable $e) {
+        error_log('[ponto_01] fin_log: ' . $e->getMessage());
+    }
+}
+
+function p01Agora(): string
+{
+    return date('Y-m-d H:i:s');
+}
+
+function p01ExigeEscritorio(): void
+{
+    global $euEscritorio;
+    if (!$euEscritorio) {
+        p01Resp(true, 'Você não tem acesso à conciliação dos pontos. Peça à Gestão para liberar em Permissões.', null, 403);
+    }
+}
+
+function p01ExigeTabelas(PDO $pdo): void
+{
+    foreach (['fin_ponto_receb', 'fin_ponto_receb_parcela', 'fin_ponto_repasse', 'fin_ponto_ajuda', 'fin_ponto_acerto'] as $t) {
+        if (!msgTabelaExiste($pdo, $t)) {
+            p01Resp(true, "Falta a tabela {$t} no banco. Rode o SQL dos Pontos de Recebimento (08/12/2026).", null, 500);
+        }
+    }
+}
+
+/** Ponto do usuário logado (ou null). */
+function p01MeuPonto(PDO $pdo): ?array
+{
+    global $euId;
+    $st = $pdo->prepare('SELECT * FROM fin_ponto WHERE usuario_id = ? AND ativo = 1 ORDER BY id LIMIT 1');
+    $st->execute([$euId]);
+    return $st->fetch() ?: null;
+}
+
+function p01Ponto(PDO $pdo, ?int $id): array
+{
+    $st = $pdo->prepare('SELECT * FROM fin_ponto WHERE id = ?');
+    $st->execute([$id ?? 0]);
+    $p = $st->fetch();
+    if (!$p) {
+        p01Resp(true, 'Ponto de recebimento não encontrado.', null, 404);
+    }
+    return $p;
+}
+
+function p01PontoSaida(array $p): array
+{
+    return ['id' => (int) $p['id'], 'nome' => (string) $p['nome'], 'cidade' => (string) $p['cidade'], 'responsavel' => (string) $p['responsavel'],
+            'comissao_tipo' => $p['comissao_tipo'], 'comissao_valor' => $p['comissao_valor'] !== null ? (float) $p['comissao_valor'] : null,
+            'limite_saldo' => isset($p['limite_saldo']) && $p['limite_saldo'] !== null ? (float) $p['limite_saldo'] : null,
+            'limite_dias' => isset($p['limite_dias']) && $p['limite_dias'] !== null ? (int) $p['limite_dias'] : null];
+}
+
+/** Acerto já fechado do ponto naquele mês? */
+function p01Fechado(PDO $pdo, int $pontoId, string $comp): bool
+{
+    $st = $pdo->prepare("SELECT 1 FROM fin_ponto_acerto WHERE ponto_id = ? AND competencia = ? AND situacao = 'FECHADO'");
+    $st->execute([$pontoId, $comp]);
+    return (bool) $st->fetchColumn();
+}
+
+/** Mês em que um lançamento novo entra: o atual; se o acerto dele já foi fechado, o seguinte. */
+function p01CompAtual(PDO $pdo, int $pontoId): string
+{
+    $comp = date('Y-m');
+    for ($i = 0; $i < 3 && p01Fechado($pdo, $pontoId, $comp); $i++) {
+        $comp = p01MesSeguinte($comp);
+    }
+    return $comp;
+}
+
+/** Guarda a foto enviada no campo "foto" e devolve [arquivo, mime]; sem foto devolve [null, null]. */
+function p01GuardarFoto(bool $obrigatoria, string $rotulo): array
+{
+    $f = $_FILES['foto'] ?? null;
+    if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        if ($obrigatoria) {
+            p01Resp(true, "Tire a foto do {$rotulo}.", null, 400);
+        }
+        return [null, null];
+    }
+    if (($f['error'] ?? 0) !== UPLOAD_ERR_OK) {
+        p01Resp(true, 'A foto não chegou. Tente de novo.', null, 400);
+    }
+    if ((int) $f['size'] > 10 * 1024 * 1024) {
+        p01Resp(true, 'Foto maior que 10 MB.', null, 400);
+    }
+    $tipos = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/heic' => 'heic', 'image/heif' => 'heic', 'application/pdf' => 'pdf'];
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']) ?: '';
+    if (!isset($tipos[$mime])) {
+        p01Resp(true, 'Envie uma foto (JPG, PNG, WEBP ou HEIC).', null, 400);
+    }
+    if (!is_dir(P01_FOTOS) && !mkdir(P01_FOTOS, 0750, true)) {
+        error_log('[ponto_01] não consegui criar ' . P01_FOTOS);
+        p01Resp(true, 'Não foi possível guardar a foto agora.', null, 500);
+    }
+    $nome = bin2hex(random_bytes(16)) . '.' . $tipos[$mime];
+    if (!move_uploaded_file($f['tmp_name'], P01_FOTOS . '/' . $nome)) {
+        p01Resp(true, 'Não foi possível guardar a foto agora.', null, 500);
+    }
+    return [$nome, $mime];
+}
+
+/** Ids das parcelas da Unymos já presas em lançamentos de ponto em aberto (Pix pendente, informada, conferida). */
+function p01ParcelasPresas(PDO $pdo, array $contaIds): array
+{
+    $contaIds = array_values(array_filter(array_map('intval', $contaIds)));
+    if (!$contaIds) {
+        return [];
+    }
+    $marcas = implode(',', array_fill(0, count($contaIds), '?'));
+    $st = $pdo->prepare("SELECT pp.conta_id, r.situacao, p.nome AS ponto, r.recebido_em FROM fin_ponto_receb_parcela pp
+                           JOIN fin_ponto_receb r ON r.id = pp.receb_id JOIN fin_ponto p ON p.id = r.ponto_id
+                          WHERE pp.ativo = 1 AND r.situacao IN " . P01_EM_ABERTO . " AND pp.conta_id IN ({$marcas})");
+    $st->execute($contaIds);
+    $saida = [];
+    foreach ($st->fetchAll() as $l) {
+        $saida[(int) $l['conta_id']] = $l;
+    }
+    return $saida;
+}
+
+/** Contrato e parcelas em aberto (mensalidades) lidos na hora na Unymos. */
+function p01ContratoUny(PDO $pdo, string $numero): array
+{
+    $alvo = ltrim(preg_replace('/\D/', '', $numero), '0');
+    if ($alvo === '') {
+        p01Resp(true, 'Informe o número do contrato.', null, 400);
+    }
+    $k = null;
+    $erro = '';
+    for ($t = 1; $t <= 2 && $k === null; $t++) {
+        try {
+            $k = msgUnyContrato($pdo, $alvo);
+            if ($k === null) {
+                p01Resp(true, 'Contrato não encontrado.', null, 404);
+            }
+        } catch (Throwable $e) {
+            $erro = $e->getMessage();
+            usleep(800000);
+        }
+    }
+    if ($k === null) {
+        error_log('[ponto_01] Unymos (contrato ' . $alvo . '): ' . $erro);
+        p01Resp(true, 'O sistema do plano não respondeu agora. Tente de novo em instantes.', null, 503);
+    }
+    $fin = msgUnyFinanceiro((array) ($k['contas'] ?? []));
+    $hoje = date('Y-m-d');
+    // 09/12/2026: o msgUnyFinanceiro já tira das abertas as parcelas presas num ponto ('no_ponto'); aqui elas voltam marcadas
+    $todas = array_merge($fin['abertas'], (array) ($fin['no_ponto'] ?? []));
+    usort($todas, fn($a, $b) => strcmp((string) $a['vencimento'], (string) $b['vencimento']));
+    $presas = p01ParcelasPresas($pdo, array_column($todas, 'id'));
+    $parcelas = [];
+    foreach ($todas as $c) {
+        $parcelas[] = ['id' => (int) $c['id'], 'parcela' => (string) $c['parcela'], 'vencimento' => (string) $c['vencimento'],
+                       'valor' => round((float) $c['valor'], 2), 'vencida' => $c['vencimento'] !== '' && $c['vencimento'] < $hoje,
+                       'presa' => isset($presas[(int) $c['id']]) ? ('Já lançada por ' . $presas[(int) $c['id']]['ponto']) : null];
+    }
+    return [
+        'contrato' => (string) $k['contrato'],
+        'titular' => msgTitleCase(trim((string) (($k['titular'] ?? '') ?: ($k['nome'] ?? '')))),
+        'plano' => msgTitleCase(trim((string) ($k['plano'] ?? ''))),
+        'cidade' => msgTitleCase(trim((string) ($k['cidade'] ?? ''))),
+        'parcelas' => $parcelas,
+        'contas' => (array) ($k['contas'] ?? []),
+    ];
+}
+
+/** Lançamentos com as parcelas. */
+function p01Recebimentos(PDO $pdo, string $where, array $par, int $limite = 300): array
+{
+    $st = $pdo->prepare("SELECT r.*, p.nome AS ponto_nome FROM fin_ponto_receb r JOIN fin_ponto p ON p.id = r.ponto_id
+                          WHERE {$where} ORDER BY r.recebido_em DESC, r.id DESC LIMIT {$limite}");
+    $st->execute($par);
+    $linhas = $st->fetchAll();
+    if (!$linhas) {
+        return [];
+    }
+    $ids = array_column($linhas, 'id');
+    $st = $pdo->prepare('SELECT * FROM fin_ponto_receb_parcela WHERE receb_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY vencimento');
+    $st->execute($ids);
+    $parc = [];
+    foreach ($st->fetchAll() as $q) {
+        $parc[(int) $q['receb_id']][] = ['conta_id' => (int) $q['conta_id'], 'parcela' => (string) $q['parcela'], 'vencimento' => (string) $q['vencimento'], 'valor' => (float) $q['valor']];
+    }
+    $nomes = msgNomesUsuarios($pdo, array_values(array_filter(array_unique(array_merge(
+        array_column($linhas, 'lancado_por'), array_column($linhas, 'conferido_por'), array_column($linhas, 'baixado_por'), array_column($linhas, 'decidido_por'))))));
+    $nome = fn($id) => $id ? ($nomes[(int) $id] ?? null) : null;
+    return array_map(fn($r) => [
+        'id' => (int) $r['id'], 'ponto_id' => (int) $r['ponto_id'], 'ponto' => (string) $r['ponto_nome'],
+        'contrato' => (string) $r['contrato'], 'titular' => (string) $r['titular'], 'forma' => (string) $r['forma'],
+        'valor' => (float) $r['valor'], 'situacao' => (string) $r['situacao'], 'recebido_em' => (string) $r['recebido_em'],
+        'competencia' => (string) $r['competencia'], 'tem_foto' => $r['foto'] !== null && $r['foto'] !== '',
+        'parcelas' => $parc[(int) $r['id']] ?? [],
+        'conferido_por' => $nome($r['conferido_por']), 'conferido_em' => $r['conferido_em'],
+        'baixado_por' => $nome($r['baixado_por']), 'baixado_em' => $r['baixado_em'], 'baixa_auto' => (int) $r['baixa_auto'] === 1,
+        'divergente' => (int) $r['divergente'] === 1, 'motivo' => $r['motivo'], 'decidido_por' => $nome($r['decidido_por']),
+        'cancel_pedido' => $r['cancel_pedido'], 'acerto_id' => $r['acerto_id'] !== null ? (int) $r['acerto_id'] : null,
+    ], $linhas);
+}
+
+function p01Repasses(PDO $pdo, string $where, array $par, int $limite = 200): array
+{
+    $st = $pdo->prepare("SELECT r.*, p.nome AS ponto_nome, c.nome AS conta_nome FROM fin_ponto_repasse r JOIN fin_ponto p ON p.id = r.ponto_id
+                           LEFT JOIN fin_conta c ON c.id = r.conta_id
+                          WHERE {$where} ORDER BY r.informado_em DESC, r.id DESC LIMIT {$limite}");
+    $st->execute($par);
+    $linhas = $st->fetchAll();
+    $nomes = msgNomesUsuarios($pdo, array_values(array_filter(array_unique(array_merge(array_column($linhas, 'conferido_por'), array_column($linhas, 'lancado_por'))))));
+    return array_map(fn($r) => [
+        'id' => (int) $r['id'], 'ponto_id' => (int) $r['ponto_id'], 'ponto' => (string) $r['ponto_nome'], 'tipo' => (string) $r['tipo'],
+        'valor' => (float) $r['valor'], 'valor_conferido' => $r['valor_conferido'] !== null ? (float) $r['valor_conferido'] : null,
+        'informado_em' => (string) $r['informado_em'], 'competencia' => (string) $r['competencia'], 'situacao' => (string) $r['situacao'],
+        'tem_foto' => $r['foto'] !== null && $r['foto'] !== '', 'conta' => $r['conta_nome'], 'motivo' => $r['motivo'],
+        'conferido_por' => $r['conferido_por'] ? ($nomes[(int) $r['conferido_por']] ?? null) : null, 'conferido_em' => $r['conferido_em'],
+        'acerto_id' => $r['acerto_id'] !== null ? (int) $r['acerto_id'] : null,
+    ], $linhas);
+}
+
+/** Ajudas de custo ativas do ponto. */
+function p01Ajudas(PDO $pdo, int $pontoId, bool $soAtivas = true): array
+{
+    $st = $pdo->prepare('SELECT id, nome, valor, ativo FROM fin_ponto_ajuda WHERE ponto_id = ?' . ($soAtivas ? ' AND ativo = 1' : '') . ' ORDER BY ativo DESC, nome');
+    $st->execute([$pontoId]);
+    return array_map(fn($a) => ['id' => (int) $a['id'], 'nome' => (string) $a['nome'], 'valor' => (float) $a['valor'], 'ativo' => (int) $a['ativo'] === 1], $st->fetchAll());
+}
+
+/**
+ * Conta do acerto de um ponto num mês. Mês fechado: devolve o que foi gravado no fechamento (com a lista atual de
+ * lançamentos para consulta). Aberto: calcula com as ajudas de custo ativas hoje.
+ */
+function p01Acerto(PDO $pdo, array $ponto, string $comp): array
+{
+    $pid = (int) $ponto['id'];
+    $st = $pdo->prepare('SELECT * FROM fin_ponto_acerto WHERE ponto_id = ? AND competencia = ?');
+    $st->execute([$pid, $comp]);
+    $gravado = $st->fetch() ?: null;
+    $fechado = $gravado && $gravado['situacao'] === 'FECHADO';
+
+    $st = $pdo->prepare("SELECT saldo_final FROM fin_ponto_acerto WHERE ponto_id = ? AND competencia < ? AND situacao = 'FECHADO' ORDER BY competencia DESC LIMIT 1");
+    $st->execute([$pid, $comp]);
+    $anterior = round((float) ($st->fetchColumn() ?: 0), 2);
+
+    $st = $pdo->prepare("SELECT r.forma, pp.valor FROM fin_ponto_receb r JOIN fin_ponto_receb_parcela pp ON pp.receb_id = r.id AND pp.ativo = 1
+                          WHERE r.ponto_id = ? AND r.competencia = ? AND r.situacao IN " . P01_ATIVAS);
+    $st->execute([$pid, $comp]);
+    $grupos = [];
+    $dinheiro = 0.0;
+    $pix = 0.0;
+    $qtd = 0;
+    foreach ($st->fetchAll() as $l) {
+        $v = round((float) $l['valor'], 2);
+        $chave = number_format($v, 2, '.', '');
+        $grupos[$chave] = ($grupos[$chave] ?? 0) + 1;
+        $qtd++;
+        if ($l['forma'] === 'PIX') {
+            $pix += $v;
+        } else {
+            $dinheiro += $v;
+        }
+    }
+    krsort($grupos, SORT_NUMERIC);
+    $listaGrupos = [];
+    foreach ($grupos as $v => $n) {
+        $listaGrupos[] = ['valor' => (float) $v, 'quantidade' => $n, 'total' => round($n * (float) $v, 2)];
+    }
+    $total = round($dinheiro + $pix, 2);
+    $tipo = $ponto['comissao_tipo'];
+    $cv = (float) ($ponto['comissao_valor'] ?? 0);
+    $comissao = $tipo === 'PCT' ? round($total * $cv / 100, 2) : ($tipo === 'FIXO' ? round($qtd * $cv, 2) : 0.0);
+    $ajudas = p01Ajudas($pdo, $pid);
+    if ($fechado) {
+        $det = json_decode((string) $gravado['detalhe'], true) ?: [];
+        $ajudas = (array) ($det['ajudas'] ?? []);
+        $comissao = (float) $gravado['comissao'];
+    }
+    $totalAjudas = round(array_sum(array_column($ajudas, 'valor')), 2);
+
+    $st = $pdo->prepare("SELECT situacao, COUNT(*) AS n, COALESCE(SUM(COALESCE(valor_conferido, valor)), 0) AS v FROM fin_ponto_repasse
+                          WHERE ponto_id = ? AND competencia = ? AND situacao IN ('PENDENTE','CONFERIDO') GROUP BY situacao");
+    $st->execute([$pid, $comp]);
+    $rep = ['PENDENTE' => ['n' => 0, 'v' => 0.0], 'CONFERIDO' => ['n' => 0, 'v' => 0.0]];
+    foreach ($st->fetchAll() as $l) {
+        $rep[$l['situacao']] = ['n' => (int) $l['n'], 'v' => round((float) $l['v'], 2)];
+    }
+
+    $st = $pdo->prepare("SELECT situacao, COUNT(*) AS n, SUM(cancel_pedido IS NOT NULL) AS pedidos FROM fin_ponto_receb
+                          WHERE ponto_id = ? AND competencia = ? AND situacao IN ('PIX_PEND','INFORMADA','CONFERIDA') GROUP BY situacao");
+    $st->execute([$pid, $comp]);
+    $pend = ['PIX_PEND' => 0, 'INFORMADA' => 0, 'CONFERIDA' => 0, 'pedidos' => 0];
+    foreach ($st->fetchAll() as $l) {
+        $pend[$l['situacao']] = (int) $l['n'];
+        $pend['pedidos'] += (int) $l['pedidos'];
+    }
+
+    $saldo = round($anterior + $dinheiro - $comissao - $totalAjudas - $rep['CONFERIDO']['v'], 2);
+    $pendencias = [];
+    if ($pend['INFORMADA']) {
+        $pendencias[] = $pend['INFORMADA'] . ' recebimento(s) para conferir';
+    }
+    if ($pend['CONFERIDA']) {
+        $pendencias[] = $pend['CONFERIDA'] . ' recebimento(s) aguardando baixa na Unymos';
+    }
+    if ($pend['PIX_PEND']) {
+        $pendencias[] = $pend['PIX_PEND'] . ' Pix aguardando pagamento';
+    }
+    if ($rep['PENDENTE']['n']) {
+        $pendencias[] = $rep['PENDENTE']['n'] . ' repasse(s) para conferir';
+    }
+    return [
+        'ponto' => p01PontoSaida($ponto), 'competencia' => $comp, 'fechado' => $fechado,
+        'fechado_em' => $fechado ? $gravado['fechado_em'] : null,
+        'saldo_anterior' => $anterior, 'grupos' => $listaGrupos, 'quantidade' => $qtd,
+        'total' => $total, 'dinheiro' => round($dinheiro, 2), 'pix' => round($pix, 2),
+        'comissao' => $comissao, 'comissao_regra' => $tipo === 'PCT' ? rtrim(rtrim(number_format($cv, 2, ',', ''), '0'), ',') . '%' : ($tipo === 'FIXO' ? p01Brl($cv) . ' por mensalidade' : 'sem comissão'),
+        'ajudas' => $ajudas, 'total_ajudas' => $totalAjudas,
+        'repasses_conferidos' => $rep['CONFERIDO']['v'], 'repasses_pendentes' => $rep['PENDENTE']['v'],
+        'saldo' => $fechado ? (float) $gravado['saldo_final'] : $saldo,
+        'falta_repassar' => round(($fechado ? (float) $gravado['saldo_final'] : $saldo) - $rep['PENDENTE']['v'], 2),
+        'pendencias' => $pendencias,
+    ];
+}
+
+/** Dinheiro que está com o ponto agora: saldo anterior + dinheiro recebido − repasses (conferidos e aguardando). */
+function p01DinheiroComPonto(PDO $pdo, int $pid): array
+{
+    $st = $pdo->prepare("SELECT competencia, saldo_final FROM fin_ponto_acerto WHERE ponto_id = ? AND situacao = 'FECHADO' ORDER BY competencia DESC LIMIT 1");
+    $st->execute([$pid]);
+    $ult = $st->fetch() ?: null;
+    $desde = $ult ? $ult['competencia'] : '0000-00';
+    $anterior = $ult ? (float) $ult['saldo_final'] : 0.0;
+    $st = $pdo->prepare("SELECT COALESCE(SUM(valor), 0) FROM fin_ponto_receb WHERE ponto_id = ? AND competencia > ? AND forma = 'DINHEIRO' AND situacao IN " . P01_ATIVAS);
+    $st->execute([$pid, $desde]);
+    $din = (float) $st->fetchColumn();
+    $st = $pdo->prepare("SELECT COALESCE(SUM(COALESCE(valor_conferido, valor)), 0) FROM fin_ponto_repasse WHERE ponto_id = ? AND competencia > ? AND situacao IN ('PENDENTE','CONFERIDO')");
+    $st->execute([$pid, $desde]);
+    $rep = (float) $st->fetchColumn();
+    $st = $pdo->prepare("SELECT MAX(informado_em) FROM fin_ponto_repasse WHERE ponto_id = ? AND situacao IN ('PENDENTE','CONFERIDO')");
+    $st->execute([$pid]);
+    $ultimo = $st->fetchColumn() ?: null;
+    return ['valor' => round($anterior + $din - $rep, 2), 'ultimo_repasse' => $ultimo];
+}
+
+/** Avisos do ponto para o escritório (saldo e dias sem repasse acima do limite do cadastro). */
+function p01AvisosPonto(array $ponto, array $com): array
+{
+    $av = [];
+    $lim = isset($ponto['limite_saldo']) && $ponto['limite_saldo'] !== null ? (float) $ponto['limite_saldo'] : null;
+    $dias = isset($ponto['limite_dias']) && $ponto['limite_dias'] !== null ? (int) $ponto['limite_dias'] : null;
+    if ($lim !== null && $com['valor'] > $lim) {
+        $av[] = 'Com ' . p01Brl($com['valor']) . ' em mãos (limite ' . p01Brl($lim) . ')';
+    }
+    if ($dias !== null && $com['valor'] > 0) {
+        $desde = $com['ultimo_repasse'] ? (int) floor((time() - strtotime((string) $com['ultimo_repasse'])) / 86400) : null;
+        if ($desde === null || $desde > $dias) {
+            $av[] = $desde === null ? 'Ainda não fez repasse' : "Sem repasse há {$desde} dias (limite {$dias})";
+        }
+    }
+    return $av;
+}
+
+/**
+ * Confere na Unymos os lançamentos conferidos (aguardando baixa) e os baixados à mão nos últimos 30 dias.
+ * Conferida com todas as parcelas pagas na Unymos → Baixada (automática). Baixada à mão com parcela ainda em aberto → divergente.
+ */
+function p01Verificar(PDO $pdo, int $maxContratos = 6): array
+{
+    $st = $pdo->query("SELECT id, contrato, situacao FROM fin_ponto_receb
+                        WHERE forma = 'DINHEIRO' AND (situacao = 'CONFERIDA' OR (situacao = 'BAIXADA' AND baixa_auto = 0 AND baixado_em >= DATE_SUB(NOW(), INTERVAL 30 DAY)))
+                        ORDER BY (situacao = 'CONFERIDA') DESC, COALESCE(verificado_em, '2000-01-01') ASC LIMIT 60");
+    $porContrato = [];
+    foreach ($st->fetchAll() as $r) {
+        $porContrato[(string) $r['contrato']][] = $r;
+    }
+    $baixadas = 0;
+    $divergentes = 0;
+    $lidos = 0;
+    foreach ($porContrato as $contrato => $lista) {
+        if ($lidos >= $maxContratos) {
+            break;
+        }
+        $lidos++;
+        try {
+            $k = msgUnyContrato($pdo, (string) $contrato);
+        } catch (Throwable $e) {
+            error_log('[ponto_01] verificar ' . $contrato . ': ' . $e->getMessage());
+            continue;
+        }
+        if (!$k) {
+            continue;
+        }
+        $sit = [];
+        foreach ((array) $k['contas'] as $c) {
+            $sit[(int) $c['id']] = (string) $c['situacao'];
+        }
+        foreach ($lista as $r) {
+            $q = $pdo->prepare('SELECT conta_id FROM fin_ponto_receb_parcela WHERE receb_id = ? AND ativo = 1');
+            $q->execute([(int) $r['id']]);
+            $ids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+            $todasPagas = $ids && !array_filter($ids, fn($i) => ($sit[$i] ?? '') !== 'B');
+            if ($r['situacao'] === 'CONFERIDA' && $todasPagas) {
+                $pdo->prepare("UPDATE fin_ponto_receb SET situacao = 'BAIXADA', baixado_em = ?, baixa_auto = 1, divergente = 0, verificado_em = ? WHERE id = ? AND situacao = 'CONFERIDA'")
+                    ->execute([p01Agora(), p01Agora(), (int) $r['id']]);
+                p01Log($pdo, 'fin_ponto_receb', (int) $r['id'], 'baixa vista na Unymos');
+                try {
+                    p01TesRecebimento($pdo, (int) $r['id']); // 09/12/2026: desligado até a virada
+                } catch (Throwable $e) {
+                    error_log('[ponto_01] tesouraria ' . $r['id'] . ': ' . $e->getMessage());
+                }
+                $baixadas++;
+            } elseif ($r['situacao'] === 'BAIXADA') {
+                $div = $todasPagas ? 0 : 1;
+                $pdo->prepare('UPDATE fin_ponto_receb SET divergente = ?, verificado_em = ? WHERE id = ?')->execute([$div, p01Agora(), (int) $r['id']]);
+                $divergentes += $div;
+            } else {
+                $pdo->prepare('UPDATE fin_ponto_receb SET verificado_em = ? WHERE id = ?')->execute([p01Agora(), (int) $r['id']]);
+            }
+        }
+    }
+    return ['baixadas' => $baixadas, 'divergentes' => $divergentes, 'contratos' => $lidos];
+}
+
+/*
+ * 09/12/2026 — Lançamento da comissão e das ajudas de custo no financeiro do Conecta.
+ * Decisão do usuário: até a virada continuam lançadas na Unymos; a estrutura fica pronta e DESLIGADA.
+ * Ligada, o fechamento do acerto gera no Contas a Pagar um título JÁ PAGO para a comissão e um para cada ajuda de custo,
+ * na competência do acerto, saindo do caixa do ponto (fin_ponto.conta_id), com a natureza e a área escolhidas.
+ * Configuração em chat_config 'pontos_fin_cfg' (JSON): ligado, natureza_comissao, natureza_ajuda, area_id.
+ */
+function p01FinCfg(PDO $pdo): array
+{
+    $st = $pdo->prepare("SELECT valor FROM chat_config WHERE chave = 'pontos_fin_cfg'");
+    $st->execute();
+    $c = json_decode((string) ($st->fetchColumn() ?: ''), true);
+    $c = is_array($c) ? $c : [];
+    return ['ligado' => !empty($c['ligado']), 'natureza_comissao' => p01Id($c['natureza_comissao'] ?? null),
+            'natureza_ajuda' => p01Id($c['natureza_ajuda'] ?? null), 'area_id' => p01Id($c['area_id'] ?? null),
+            // 09/12/2026: recebimentos (baixados) e repasses (conferidos) também na Tesouraria; desligado até a virada
+            'tesouraria' => !empty($c['tesouraria']), 'natureza_mensalidade' => p01Id($c['natureza_mensalidade'] ?? null)];
+}
+
+/*
+ * 09/12/2026 — Tesouraria (pronto e DESLIGADO até a virada, como o lançamento da comissão).
+ * Ligado (pontos_fin_cfg.tesouraria):
+ *  - recebimento em dinheiro BAIXADO → título a receber JÁ PAGO (natureza da mensalidade), com a baixa no caixa do ponto
+ *    (entra no saldo em espécie do caixa do ponto, na data do recebimento). Pix para o PAI fica fora: cai direto no banco.
+ *  - repasse CONFERIDO → transferência confirmada do caixa do ponto para a conta escolhida pelo escritório:
+ *    depósito/Pix para banco = "Depósito"; entrega na sede para um caixa = "Entrega" (sai de um caixa e entra no outro).
+ *  Cada lançamento leva o número do recebimento/repasse (documento ou observação) e nunca entra duas vezes.
+ */
+function p01TesAtiva(PDO $pdo): ?array
+{
+    $cfg = p01FinCfg($pdo);
+    if (!$cfg['tesouraria']) {
+        return null;
+    }
+    if (!$cfg['natureza_mensalidade'] || !$cfg['area_id']) {
+        throw new RuntimeException('Tesouraria dos pontos ligada, mas faltam a natureza da mensalidade ou a área (Conciliação dos pontos › Ajudas de custo e limites).');
+    }
+    return $cfg;
+}
+
+/** Recebimento em dinheiro baixado → título pago no caixa do ponto. Sem efeito se desligado, Pix ou já lançado. */
+function p01TesRecebimento(PDO $pdo, int $rid): void
+{
+    global $euId;
+    $cfg = p01TesAtiva($pdo);
+    if (!$cfg) {
+        return;
+    }
+    $st = $pdo->prepare('SELECT r.*, p.conta_id AS caixa, p.nome AS ponto FROM fin_ponto_receb r JOIN fin_ponto p ON p.id = r.ponto_id WHERE r.id = ?');
+    $st->execute([$rid]);
+    $r = $st->fetch();
+    if (!$r || $r['forma'] !== 'DINHEIRO' || $r['situacao'] !== 'BAIXADA') {
+        return;
+    }
+    if (!$r['caixa']) {
+        throw new RuntimeException('O ponto ' . $r['ponto'] . ' não tem caixa ligado (Financeiro › Configurações › Pontos).');
+    }
+    $doc = 'Ponto receb #' . $rid;
+    $st = $pdo->prepare("SELECT 1 FROM fin_titulo WHERE documento = ? AND situacao <> 'CANCELADO'");
+    $st->execute([$doc]);
+    if ($st->fetchColumn()) {
+        return;
+    }
+    $data = substr((string) $r['recebido_em'], 0, 10);
+    $st = $pdo->prepare("SELECT id FROM fin_forma WHERE codigo = 'DINHEIRO'");
+    $st->execute();
+    $forma = $st->fetchColumn() ?: null;
+    $valor = (float) $r['valor'];
+    $desc = 'Mensalidade · contrato ' . $r['contrato'] . ' · ' . ($r['titular'] ?: '') . ' · ponto ' . $r['ponto'];
+    $pdo->prepare("INSERT INTO fin_titulo (tipo, pessoa_id, descricao, documento, emissao, competencia, vencimento, valor, forma_id, situacao, origem, criado_por)
+                   VALUES ('RECEBER', NULL, ?, ?, ?, ?, ?, ?, ?, 'PAGO', 'MANUAL', ?)")
+        ->execute([mb_substr($desc, 0, 255), $doc, $data, substr($data, 0, 7), $data, $valor, $forma, $euId ?: null]);
+    $tid = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO fin_titulo_rateio (titulo_id, natureza_id, local_id, area_id, veiculo_id, valor) VALUES (?, ?, NULL, ?, NULL, ?)')
+        ->execute([$tid, (int) $cfg['natureza_mensalidade'], (int) $cfg['area_id'], $valor]);
+    $pdo->prepare('INSERT INTO fin_baixa (titulo_id, data, conta_id, valor_titulo, juros, multa, desconto, valor_pago, criado_por) VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?)')
+        ->execute([$tid, $data, (int) $r['caixa'], $valor, $valor, $euId ?: null]);
+    p01Log($pdo, 'fin_ponto_receb', $rid, 'tesouraria: recebimento no caixa do ponto', ['titulo_id' => $tid]);
+}
+
+/** Repasse conferido → transferência do caixa do ponto para a conta escolhida. */
+function p01TesRepasse(PDO $pdo, int $repId): void
+{
+    global $euId;
+    $cfg = p01TesAtiva($pdo);
+    if (!$cfg) {
+        return;
+    }
+    $st = $pdo->prepare('SELECT r.*, p.conta_id AS caixa, p.nome AS ponto FROM fin_ponto_repasse r JOIN fin_ponto p ON p.id = r.ponto_id WHERE r.id = ?');
+    $st->execute([$repId]);
+    $r = $st->fetch();
+    if (!$r || $r['situacao'] !== 'CONFERIDO') {
+        return;
+    }
+    if (!$r['caixa'] || !$r['conta_id']) {
+        throw new RuntimeException('Para lançar na Tesouraria, o ponto precisa ter caixa ligado e o repasse precisa da conta onde entrou.');
+    }
+    $obs = 'Repasse ponto #' . $repId;
+    $st = $pdo->prepare("SELECT 1 FROM fin_transferencia WHERE observacao = ?");
+    $st->execute([$obs]);
+    if ($st->fetchColumn()) {
+        return;
+    }
+    $st = $pdo->prepare('SELECT id, nome, tipo FROM fin_conta WHERE id = ?');
+    $st->execute([(int) $r['conta_id']]);
+    $dest = $st->fetch();
+    if (!$dest) {
+        throw new RuntimeException('Conta de destino do repasse não encontrada.');
+    }
+    $valor = (float) ($r['valor_conferido'] ?? $r['valor']);
+    $data = substr((string) $r['informado_em'], 0, 10);
+    $tipo = $dest['tipo'] === 'CAIXA' ? 'ENTREGA' : 'DEPOSITO';
+    $pdo->prepare("INSERT INTO fin_transferencia (tipo, data, conta_origem_id, conta_destino_id, valor, situacao, observacao, criado_por) VALUES (?, ?, ?, ?, ?, 'CONFIRMADA', ?, ?)")
+        ->execute([$tipo, $data, (int) $r['caixa'], (int) $dest['id'], $valor, $obs, $euId ?: null]);
+    $tid = (int) $pdo->lastInsertId();
+    $mov = $pdo->prepare('INSERT INTO fin_caixa_mov (conta_id, sessao_id, data, origem, forma_id, em_especie, valor, natureza_id, descricao, referencia, transferencia_id, usuario_id)
+                          VALUES (?, NULL, ?, ?, NULL, 1, ?, NULL, ?, ?, ?, ?)');
+    $mov->execute([(int) $r['caixa'], $data, $tipo === 'ENTREGA' ? 'ENTREGA' : 'DEPOSITO', -$valor,
+                   mb_substr(($tipo === 'ENTREGA' ? 'Entrega para o ' : 'Depósito no ') . $dest['nome'] . ' (repasse do ponto ' . $r['ponto'] . ')', 0, 255), $obs, $tid, $euId ?: null]);
+    if ($dest['tipo'] === 'CAIXA') {
+        $mov->execute([(int) $dest['id'], $data, 'RECEBIDO', $valor, mb_substr('Recebido do ponto ' . $r['ponto'] . ' (repasse)', 0, 255), $obs, $tid, $euId ?: null]);
+    }
+    p01Log($pdo, 'fin_ponto_repasse', $repId, 'tesouraria: transferência', ['transferencia_id' => $tid]);
+}
+
+/** Gera os títulos pagos do acerto (dentro da transação do fechamento). Devolve os ids. Desligado: []. */
+function p01LancarFinanceiro(PDO $pdo, array $ponto, string $comp, array $ac): array
+{
+    global $euId;
+    $cfg = p01FinCfg($pdo);
+    if (!$cfg['ligado']) {
+        return [];
+    }
+    if (!$cfg['natureza_comissao'] || !$cfg['natureza_ajuda'] || !$cfg['area_id']) {
+        throw new RuntimeException('Lançamento no financeiro ligado, mas faltam a natureza ou a área (Conciliação dos pontos › Ajudas de custo e limites).');
+    }
+    if (empty($ponto['conta_id'])) {
+        throw new RuntimeException('O ponto ' . $ponto['nome'] . ' não tem caixa ligado (Financeiro › Configurações › Pontos).');
+    }
+    $st = $pdo->prepare("SELECT id FROM fin_forma WHERE codigo = 'DINHEIRO'");
+    $st->execute();
+    $forma = $st->fetchColumn() ?: null;
+    $data = date('Y-m-d');
+    $mes = substr($comp, 5, 2) . '/' . substr($comp, 0, 4);
+    $linhas = [];
+    if ($ac['comissao'] > 0) {
+        $linhas[] = ['Comissão do ponto ' . $ponto['nome'] . ' · ' . $mes . ' (' . $ac['comissao_regra'] . ')', (float) $ac['comissao'], (int) $cfg['natureza_comissao']];
+    }
+    foreach ($ac['ajudas'] as $a) {
+        if ((float) $a['valor'] > 0) {
+            $linhas[] = [$a['nome'] . ' (ajuda de custo) · ponto ' . $ponto['nome'] . ' · ' . $mes, (float) $a['valor'], (int) $cfg['natureza_ajuda']];
+        }
+    }
+    $ids = [];
+    foreach ($linhas as [$desc, $valor, $nat]) {
+        $pdo->prepare("INSERT INTO fin_titulo (tipo, pessoa_id, descricao, documento, emissao, competencia, vencimento, valor, forma_id, situacao, origem, criado_por)
+                       VALUES ('PAGAR', NULL, ?, ?, ?, ?, ?, ?, ?, 'PAGO', 'MANUAL', ?)")
+            ->execute([mb_substr($desc, 0, 255), 'Acerto ponto ' . $comp, $data, $comp, $data, $valor, $forma, $euId ?: null]);
+        $tid = (int) $pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO fin_titulo_rateio (titulo_id, natureza_id, local_id, area_id, veiculo_id, valor) VALUES (?, ?, NULL, ?, NULL, ?)')
+            ->execute([$tid, $nat, (int) $cfg['area_id'], $valor]);
+        $pdo->prepare('INSERT INTO fin_baixa (titulo_id, data, conta_id, valor_titulo, juros, multa, desconto, valor_pago, criado_por) VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?)')
+            ->execute([$tid, $data, (int) $ponto['conta_id'], $valor, $valor, $euId ?: null]);
+        $ids[] = $tid;
+    }
+    return $ids;
+}
+
+/** Lançamento do ponto (para as ações do escritório), exigindo que o acerto do mês não esteja fechado. */
+function p01Receb(PDO $pdo, ?int $id, bool $exigeAberto = true): array
+{
+    $st = $pdo->prepare('SELECT * FROM fin_ponto_receb WHERE id = ?');
+    $st->execute([$id ?? 0]);
+    $r = $st->fetch();
+    if (!$r) {
+        p01Resp(true, 'Lançamento não encontrado.', null, 404);
+    }
+    if ($exigeAberto && p01Fechado($pdo, (int) $r['ponto_id'], (string) $r['competencia'])) {
+        p01Resp(true, 'O acerto deste mês já foi fechado. Peça à Gestão para reabrir.', null, 409);
+    }
+    return $r;
+}
+
+// ---------------------------------------------------------------- ações
+
+$pdo = msgPdo();
+p01ExigeTabelas($pdo);
+$acao = (string) ($_GET['action'] ?? '');
+$meuPonto = p01MeuPonto($pdo);
+
+try {
+    if ($metodo === 'GET') {
+        switch ($acao) {
+            case 'meu': {
+                if (!$meuPonto) {
+                    p01Resp(true, 'Seu usuário não está ligado a um ponto de recebimento. Peça ao escritório para ligar em Financeiro › Configurações › Pontos.', null, 403, ['sem_ponto' => 1, 'escritorio' => $euEscritorio]);
+                }
+                $pid = (int) $meuPonto['id'];
+                $comp = p01CompAtual($pdo, $pid);
+                $recentes = p01Recebimentos($pdo, 'r.ponto_id = ? AND r.recebido_em >= DATE_SUB(NOW(), INTERVAL 45 DAY) AND r.situacao <> ?', [$pid, 'PIX_CANC'], 40);
+                p01Resp(false, 'ok', [
+                    'ponto' => p01PontoSaida($meuPonto),
+                    'nome' => msgTitleCase(explode(' ', trim((string) $meuPonto['responsavel']))[0] ?? ''),
+                    'com_voce' => p01DinheiroComPonto($pdo, $pid)['valor'],
+                    'acerto' => p01Acerto($pdo, $meuPonto, $comp),
+                    'recebimentos' => $recentes,
+                    'repasses' => p01Repasses($pdo, 'r.ponto_id = ? AND r.informado_em >= DATE_SUB(NOW(), INTERVAL 60 DAY)', [$pid], 30),
+                ]);
+            }
+
+            case 'buscar': {
+                if (!$meuPonto && !$euEscritorio) {
+                    p01Resp(true, 'Sem acesso.', null, 403);
+                }
+                $q = trim((string) ($_GET['q'] ?? ''));
+                $digitos = preg_replace('/\D/', '', $q);
+                if ($digitos !== '' && $digitos === preg_replace('/\s/', '', $q)) {
+                    $filtro = ['NumeroContrato' => $digitos];
+                } elseif (mb_strlen($q) >= 3) {
+                    $filtro = ['Nome' => $q];
+                } else {
+                    p01Resp(true, 'Digite o número do contrato ou pelo menos 3 letras do nome.', null, 400);
+                }
+                try {
+                    $achados = msgUnyBuscar($pdo, $filtro);
+                } catch (Throwable $e) {
+                    error_log('[ponto_01] buscar: ' . $e->getMessage());
+                    p01Resp(true, 'O sistema do plano não respondeu agora. Tente de novo em instantes.', null, 503);
+                }
+                $saida = [];
+                $vistos = [];
+                foreach ($achados as $a) {
+                    $num = (string) ($a['contrato'] ?? '');
+                    if ($num === '' || isset($vistos[$num])) {
+                        continue;
+                    }
+                    $vistos[$num] = true;
+                    $saida[] = ['contrato' => $num, 'titular' => msgTitleCase(trim((string) (($a['titular'] ?? '') ?: ($a['nome'] ?? '')))),
+                                'plano' => msgTitleCase(trim((string) ($a['plano'] ?? ''))), 'cidade' => msgTitleCase(trim((string) ($a['cidade'] ?? '')))];
+                    if (count($saida) >= 20) {
+                        break;
+                    }
+                }
+                p01Resp(false, $saida ? 'ok' : 'Nenhum contrato encontrado.', $saida);
+            }
+
+            case 'contrato': {
+                if (!$meuPonto && !$euEscritorio) {
+                    p01Resp(true, 'Sem acesso.', null, 403);
+                }
+                $k = p01ContratoUny($pdo, (string) ($_GET['n'] ?? ''));
+                unset($k['contas']);
+                p01Resp(false, 'ok', $k);
+            }
+
+            case 'foto': {
+                $tipo = (string) ($_GET['tipo'] ?? '');
+                $tabela = $tipo === 'repasse' ? 'fin_ponto_repasse' : 'fin_ponto_receb';
+                $st = $pdo->prepare("SELECT ponto_id, foto, foto_tipo FROM {$tabela} WHERE id = ?");
+                $st->execute([p01Id($_GET['id'] ?? null) ?? 0]);
+                $f = $st->fetch();
+                $dono = $meuPonto && $f && (int) $f['ponto_id'] === (int) $meuPonto['id'];
+                $arq = $f && $f['foto'] ? P01_FOTOS . '/' . basename((string) $f['foto']) : '';
+                if (!$f || (!$dono && !$euEscritorio) || $arq === '' || !is_file($arq)) {
+                    p01Resp(true, 'Foto não encontrada.', null, 404);
+                }
+                header_remove('Content-Type');
+                header('Content-Type: ' . ($f['foto_tipo'] ?: 'image/jpeg'));
+                header('Content-Length: ' . filesize($arq));
+                header('Content-Disposition: inline; filename="' . basename($arq) . '"');
+                header('X-Content-Type-Options: nosniff');
+                header('Cache-Control: private, max-age=3600');
+                readfile($arq);
+                exit;
+            }
+
+            case 'pendentes_contrato': {
+                // 09/12/2026: aviso no atendimento, na OS e na ficha do contrato (qualquer usuário logado):
+                // pagamentos lançados por um ponto e ainda não conferidos/baixados naquele contrato.
+                $n = ltrim(preg_replace('/\D/', '', (string) ($_GET['n'] ?? '')), '0');
+                if ($n === '') {
+                    p01Resp(false, 'ok', []);
+                }
+                $lista = p01Recebimentos($pdo, "TRIM(LEADING '0' FROM r.contrato) = ? AND r.situacao IN ('PIX_PEND','INFORMADA','CONFERIDA')", [$n], 20);
+                p01Resp(false, 'ok', array_map(fn($r) => ['id' => $r['id'], 'ponto' => $r['ponto'], 'recebido_em' => $r['recebido_em'], 'valor' => $r['valor'],
+                    'forma' => $r['forma'], 'situacao' => $r['situacao'], 'vencimentos' => array_column($r['parcelas'], 'vencimento')], $lista));
+            }
+
+            case 'painel': {
+                p01ExigeEscritorio();
+                $pontos = [];
+                foreach ($pdo->query('SELECT * FROM fin_ponto WHERE ativo = 1 ORDER BY cidade')->fetchAll() as $p) {
+                    $comp = p01CompAtual($pdo, (int) $p['id']);
+                    $ac = p01Acerto($pdo, $p, $comp);
+                    $com = p01DinheiroComPonto($pdo, (int) $p['id']);
+                    $pontos[] = ['ponto' => p01PontoSaida($p), 'competencia' => $comp, 'com_ponto' => $com['valor'], 'ultimo_repasse' => $com['ultimo_repasse'],
+                                 'falta_repassar' => $ac['falta_repassar'], 'quantidade' => $ac['quantidade'], 'ligado' => $p['usuario_id'] !== null,
+                                 'avisos' => p01AvisosPonto($p, $com)];
+                }
+                $paraConferir = p01Recebimentos($pdo, "r.situacao IN ('INFORMADA','CONFERIDA') OR (r.situacao = 'BAIXADA' AND r.divergente = 1)", [], 500);
+                $repasses = p01Repasses($pdo, "r.situacao = 'PENDENTE'", [], 200);
+                $atrasados = count(array_filter($paraConferir, fn($r) => $r['situacao'] === 'INFORMADA' && strtotime($r['recebido_em']) < strtotime('-1 day')));
+                p01Resp(false, 'ok', [
+                    'pontos' => $pontos,
+                    'recebimentos' => $paraConferir,
+                    'repasses' => $repasses,
+                    'recentes' => p01Recebimentos($pdo, "r.situacao IN ('BAIXADA','RECUSADA','CANCELADA','PIX_PAGO') AND r.recebido_em >= DATE_SUB(NOW(), INTERVAL 15 DAY)", [], 150),
+                    'avisos' => array_values(array_filter([
+                        $atrasados ? "{$atrasados} recebimento(s) informado(s) há mais de 1 dia sem conferência" : null,
+                        count(array_filter($repasses, fn($r) => strtotime($r['informado_em']) < strtotime('-3 days'))) ? 'Repasse aguardando conferência há mais de 3 dias' : null,
+                    ])),
+                    'gestao' => $euGestao, 'config' => $euConfig,
+                ]);
+            }
+
+            case 'acerto': {
+                p01ExigeEscritorio();
+                $p = p01Ponto($pdo, p01Id($_GET['ponto_id'] ?? null));
+                $comp = isset($_GET['comp']) && $_GET['comp'] !== '' ? p01Comp($_GET['comp']) : p01CompAtual($pdo, (int) $p['id']);
+                $ac = p01Acerto($pdo, $p, $comp);
+                $ac['recebimentos'] = p01Recebimentos($pdo, 'r.ponto_id = ? AND r.competencia = ? AND r.situacao <> ?', [(int) $p['id'], $comp, 'PIX_CANC'], 1000);
+                $ac['repasses'] = p01Repasses($pdo, 'r.ponto_id = ? AND r.competencia = ?', [(int) $p['id'], $comp], 300);
+                $st = $pdo->prepare('SELECT competencia, situacao, saldo_final FROM fin_ponto_acerto WHERE ponto_id = ? ORDER BY competencia DESC LIMIT 24');
+                $st->execute([(int) $p['id']]);
+                $ac['historico'] = array_map(fn($h) => ['competencia' => $h['competencia'], 'situacao' => $h['situacao'], 'saldo_final' => (float) $h['saldo_final']], $st->fetchAll());
+                $ac['gestao'] = $euGestao;
+                p01Resp(false, 'ok', $ac);
+            }
+
+            case 'config': {
+                if (!$euConfig && !$euEscritorio) {
+                    p01Resp(true, 'Sem acesso.', null, 403);
+                }
+                $saida = [];
+                foreach ($pdo->query('SELECT * FROM fin_ponto ORDER BY ativo DESC, cidade')->fetchAll() as $p) {
+                    $saida[] = p01PontoSaida($p) + ['ativo' => (int) $p['ativo'] === 1, 'ajudas' => p01Ajudas($pdo, (int) $p['id'], false)];
+                }
+                p01Resp(false, 'ok', ['pontos' => $saida, 'pode' => $euConfig]);
+            }
+
+            case 'fin_cfg': {
+                if (!$euConfig && !$euEscritorio) {
+                    p01Resp(true, 'Sem acesso.', null, 403);
+                }
+                $nat = array_map(fn($n) => ['id' => (int) $n['id'], 'nome' => trim($n['codigo'] . ' ' . $n['nome'])],
+                    $pdo->query('SELECT id, codigo, nome FROM fin_natureza WHERE ativo = 1 AND COALESCE(grupo, 0) = 0 ORDER BY codigo')->fetchAll());
+                $areas = array_map(fn($a) => ['id' => (int) $a['id'], 'nome' => (string) $a['nome']], $pdo->query('SELECT id, nome FROM fin_area WHERE ativo = 1 ORDER BY nome')->fetchAll());
+                p01Resp(false, 'ok', ['cfg' => p01FinCfg($pdo), 'naturezas' => $nat, 'areas' => $areas, 'pode' => $euGestao]);
+            }
+
+            case 'contas': {
+                p01ExigeEscritorio();
+                $contas = array_map(fn($c) => ['id' => (int) $c['id'], 'nome' => (string) $c['nome'], 'tipo' => (string) $c['tipo']],
+                    $pdo->query("SELECT id, nome, tipo FROM fin_conta WHERE ativo = 1 AND tipo IN ('BANCO','CAIXA') ORDER BY tipo, nome")->fetchAll());
+                p01Resp(false, 'ok', $contas);
+            }
+        }
+        p01Resp(true, 'Ação desconhecida.', null, 400);
+    }
+
+    // ------------------------------------------------------------ POST
+    $in = p01Entrada();
+    switch ($acao) {
+        case 'receber': {
+            if (!$meuPonto) {
+                p01Resp(true, 'Seu usuário não está ligado a um ponto de recebimento.', null, 403);
+            }
+            $pid = (int) $meuPonto['id'];
+            $forma = strtoupper((string) ($in['forma'] ?? ''));
+            if (!in_array($forma, ['DINHEIRO', 'PIX'], true)) {
+                p01Resp(true, 'Escolha como o cliente pagou: dinheiro ou Pix.', null, 400);
+            }
+            $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($in['parcelas'] ?? [])))));
+            if (!$ids) {
+                p01Resp(true, 'Marque as parcelas que o cliente pagou.', null, 400);
+            }
+            $k = p01ContratoUny($pdo, (string) ($in['contrato'] ?? ''));
+            $abertas = [];
+            foreach ($k['parcelas'] as $q) {
+                $abertas[$q['id']] = $q;
+            }
+            $escolhidas = [];
+            foreach ($ids as $i) {
+                if (!isset($abertas[$i])) {
+                    p01Resp(true, 'Uma das parcelas não está mais em aberto. Abra o contrato de novo.', null, 409);
+                }
+                if ($abertas[$i]['presa']) {
+                    p01Resp(true, 'A parcela ' . $abertas[$i]['parcela'] . ' já foi lançada (' . $abertas[$i]['presa'] . ').', null, 409);
+                }
+                $escolhidas[] = $abertas[$i];
+            }
+            usort($escolhidas, fn($a, $b) => strcmp($a['vencimento'], $b['vencimento']));
+            $total = round(array_sum(array_column($escolhidas, 'valor')), 2);
+            if ($total <= 0) {
+                p01Resp(true, 'Valor das parcelas inválido.', null, 400);
+            }
+            $pix = null;
+            $foto = [null, null];
+            if ($forma === 'DINHEIRO') {
+                $foto = p01GuardarFoto(true, 'canhoto carimbado');
+            } else {
+                try {
+                    $pix = msgUnyPix($pdo, $ids, $total);
+                } catch (Throwable $e) {
+                    error_log('[ponto_01] Pix ' . $k['contrato'] . ': ' . $e->getMessage());
+                    p01Resp(true, 'Não foi possível gerar o Pix agora. Tente de novo ou receba em dinheiro.', null, 503);
+                }
+            }
+            $pdo->beginTransaction();
+            // trava contra dois lançamentos ao mesmo tempo da mesma parcela
+            $presas = p01ParcelasPresas($pdo, $ids);
+            if ($presas) {
+                $pdo->rollBack();
+                p01Resp(true, 'Uma das parcelas acabou de ser lançada. Abra o contrato de novo.', null, 409);
+            }
+            $agora = p01Agora();
+            $pdo->prepare('INSERT INTO fin_ponto_receb (ponto_id, contrato, titular, forma, valor, situacao, recebido_em, competencia, foto, foto_tipo, pix_lote_id, lancado_por)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$pid, $k['contrato'], mb_substr($k['titular'], 0, 150), $forma, $total, $forma === 'PIX' ? 'PIX_PEND' : 'INFORMADA', $agora,
+                           p01CompAtual($pdo, $pid), $foto[0], $foto[1], $pix ? ($pix['lote_id'] ?: null) : null, $euId]);
+            $rid = (int) $pdo->lastInsertId();
+            $ins = $pdo->prepare('INSERT INTO fin_ponto_receb_parcela (receb_id, conta_id, parcela, vencimento, valor) VALUES (?, ?, ?, ?, ?)');
+            foreach ($escolhidas as $q) {
+                $ins->execute([$rid, $q['id'], mb_substr((string) $q['parcela'], 0, 20), $q['vencimento'] !== '' ? $q['vencimento'] : null, $q['valor']]);
+            }
+            $pdo->commit();
+            p01Log($pdo, 'fin_ponto_receb', $rid, 'lançou', ['contrato' => $k['contrato'], 'forma' => $forma, 'valor' => $total, 'parcelas' => $ids]);
+            if ($forma === 'PIX') {
+                p01Resp(false, 'Pix gerado. Mostre o QR ao cliente.', ['id' => $rid, 'valor' => $total, 'qr_base64' => $pix['qr_base64'], 'copia_cola' => $pix['copia_cola']]);
+            }
+            // 09/12/2026: recibo "Pagamento recebido" no WhatsApp do titular (se o modelo estiver ligado e aprovado)
+            if (function_exists('msgReciboPagamento')) {
+                msgReciboPagamento(['contrato' => $k['contrato'], 'contas' => array_column($escolhidas, 'id'), 'vencimentos' => array_column($escolhidas, 'vencimento'),
+                                    'valor' => $total, 'data' => date('Y-m-d'), 'local' => 'em dinheiro no ponto de ' . msgTitleCase((string) $meuPonto['cidade']), 'nome' => $k['titular']]);
+            }
+            p01Resp(false, 'Recebimento enviado ao escritório: ' . p01Brl($total) . '.', ['id' => $rid, 'valor' => $total]);
+        }
+
+        case 'pix_situacao':
+        case 'pix_cancelar': {
+            $r = p01Receb($pdo, p01Id($in['id'] ?? null), false);
+            if (!($meuPonto && (int) $r['ponto_id'] === (int) $meuPonto['id']) && !$euEscritorio) {
+                p01Resp(true, 'Sem acesso.', null, 403);
+            }
+            if ($r['situacao'] !== 'PIX_PEND') {
+                p01Resp(false, 'ok', ['situacao' => $r['situacao']]);
+            }
+            $nova = null;
+            if ($acao === 'pix_cancelar') {
+                $nova = 'PIX_CANC';
+            } elseif ((int) $r['pix_lote_id'] > 0) {
+                try {
+                    $s = msgUnyPixSituacao($pdo, (int) $r['pix_lote_id']);
+                    $nova = $s === 'F' ? 'PIX_PAGO' : ($s === 'C' ? 'PIX_CANC' : null);
+                } catch (Throwable $e) {
+                    error_log('[ponto_01] situação do Pix ' . $r['id'] . ': ' . $e->getMessage());
+                }
+            }
+            if ($nova === null && strtotime((string) $r['recebido_em']) < strtotime('-48 hours')) {
+                $nova = 'PIX_CANC';
+            }
+            if ($nova !== null) {
+                $pdo->prepare("UPDATE fin_ponto_receb SET situacao = ? WHERE id = ? AND situacao = 'PIX_PEND'")->execute([$nova, (int) $r['id']]);
+                if ($nova === 'PIX_CANC') {
+                    $pdo->prepare('UPDATE fin_ponto_receb_parcela SET ativo = 0 WHERE receb_id = ?')->execute([(int) $r['id']]);
+                }
+                p01Log($pdo, 'fin_ponto_receb', (int) $r['id'], $nova === 'PIX_PAGO' ? 'Pix pago' : 'Pix cancelado');
+                if ($nova === 'PIX_PAGO' && function_exists('msgReciboPagamento')) { // 09/12/2026: recibo no WhatsApp
+                    $q = $pdo->prepare('SELECT conta_id, vencimento FROM fin_ponto_receb_parcela WHERE receb_id = ?');
+                    $q->execute([(int) $r['id']]);
+                    $pp = $q->fetchAll();
+                    $pt = p01Ponto($pdo, (int) $r['ponto_id']);
+                    msgReciboPagamento(['contrato' => (string) $r['contrato'], 'contas' => array_map('intval', array_column($pp, 'conta_id')),
+                                        'vencimentos' => array_column($pp, 'vencimento'), 'valor' => (float) $r['valor'], 'data' => date('Y-m-d'),
+                                        'local' => 'pelo Pix, no ponto de ' . msgTitleCase((string) $pt['cidade']), 'nome' => (string) $r['titular']]);
+                }
+            }
+            p01Resp(false, 'ok', ['situacao' => $nova ?? 'PIX_PEND']);
+        }
+
+        case 'repasse': {
+            if (!$meuPonto) {
+                p01Resp(true, 'Seu usuário não está ligado a um ponto de recebimento.', null, 403);
+            }
+            $pid = (int) $meuPonto['id'];
+            $tipo = strtoupper((string) ($in['tipo'] ?? ''));
+            if (!in_array($tipo, ['DEPOSITO', 'PIX', 'SEDE'], true)) {
+                p01Resp(true, 'Escolha como mandou o dinheiro.', null, 400);
+            }
+            $valor = p01Num($in['valor'] ?? null);
+            if ($valor === null || $valor <= 0) {
+                p01Resp(true, 'Informe o valor.', null, 400);
+            }
+            $foto = p01GuardarFoto($tipo !== 'SEDE', 'comprovante');
+            $pdo->prepare('INSERT INTO fin_ponto_repasse (ponto_id, tipo, valor, informado_em, competencia, foto, foto_tipo, situacao, lancado_por)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$pid, $tipo, $valor, p01Agora(), p01CompAtual($pdo, $pid), $foto[0], $foto[1], 'PENDENTE', $euId]);
+            $id = (int) $pdo->lastInsertId();
+            p01Log($pdo, 'fin_ponto_repasse', $id, 'informou', ['tipo' => $tipo, 'valor' => $valor]);
+            p01Resp(false, 'Repasse enviado: ' . p01Brl($valor) . '. O escritório vai conferir.', ['id' => $id]);
+        }
+
+        case 'pedir_cancelamento': {
+            $r = p01Receb($pdo, p01Id($in['id'] ?? null));
+            if (!$meuPonto || (int) $r['ponto_id'] !== (int) $meuPonto['id']) {
+                p01Resp(true, 'Sem acesso.', null, 403);
+            }
+            if ($r['situacao'] !== 'INFORMADA') {
+                p01Resp(true, 'Só dá para pedir cancelamento de recebimento que o escritório ainda não conferiu. Fale com o escritório.', null, 409);
+            }
+            $motivo = p01Txt($in['motivo'] ?? null, 255) ?? p01Resp(true, 'Diga o motivo.', null, 400);
+            $pdo->prepare('UPDATE fin_ponto_receb SET cancel_pedido = ? WHERE id = ?')->execute([$motivo, (int) $r['id']]);
+            p01Log($pdo, 'fin_ponto_receb', (int) $r['id'], 'pediu cancelamento', ['motivo' => $motivo]);
+            p01Resp(false, 'Pedido enviado ao escritório.');
+        }
+
+        // ---------------- escritório
+        case 'conferir':
+        case 'baixado': {
+            p01ExigeEscritorio();
+            $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($in['ids'] ?? [])))));
+            if (!$ids) {
+                p01Resp(true, 'Marque os recebimentos.', null, 400);
+            }
+            $marcarBaixa = $acao === 'baixado' || !empty($in['baixado']);
+            $feitos = 0;
+            $pulados = [];
+            foreach ($ids as $id) {
+                $r = p01Receb($pdo, $id);
+                if ($r['cancel_pedido'] !== null && $acao === 'conferir') {
+                    $pulados[] = "#{$id} tem pedido de cancelamento";
+                    continue;
+                }
+                $agora = p01Agora();
+                if ($r['situacao'] === 'INFORMADA') {
+                    $pdo->prepare("UPDATE fin_ponto_receb SET situacao = ?, conferido_por = ?, conferido_em = ?, baixado_por = ?, baixado_em = ? WHERE id = ? AND situacao = 'INFORMADA'")
+                        ->execute([$marcarBaixa ? 'BAIXADA' : 'CONFERIDA', $euId, $agora, $marcarBaixa ? $euId : null, $marcarBaixa ? $agora : null, $id]);
+                    p01Log($pdo, 'fin_ponto_receb', $id, $marcarBaixa ? 'conferiu e marcou baixado' : 'conferiu');
+                    $feitos++;
+                } elseif ($r['situacao'] === 'CONFERIDA' && $marcarBaixa) {
+                    $pdo->prepare("UPDATE fin_ponto_receb SET situacao = 'BAIXADA', baixado_por = ?, baixado_em = ? WHERE id = ? AND situacao = 'CONFERIDA'")->execute([$euId, $agora, $id]);
+                    p01Log($pdo, 'fin_ponto_receb', $id, 'marcou baixado');
+                    $feitos++;
+                } else {
+                    $pulados[] = "#{$id} já está " . mb_strtolower($r['situacao']);
+                }
+            }
+            $avisoTes = '';
+            if ($marcarBaixa) { // 09/12/2026: Tesouraria dos pontos (desligada até a virada)
+                foreach ($ids as $id) {
+                    try {
+                        p01TesRecebimento($pdo, $id);
+                    } catch (Throwable $e) {
+                        $avisoTes = ' Atenção: ' . $e->getMessage();
+                    }
+                }
+            }
+            p01Resp(false, $feitos . ' recebimento(s) ' . ($marcarBaixa ? 'baixado(s).' : 'conferido(s).') . ($pulados ? ' Pulados: ' . implode('; ', $pulados) . '.' : '') . $avisoTes, ['feitos' => $feitos]);
+        }
+
+        case 'recusar': {
+            p01ExigeEscritorio();
+            $r = p01Receb($pdo, p01Id($in['id'] ?? null));
+            if (!in_array($r['situacao'], ['INFORMADA', 'CONFERIDA', 'BAIXADA'], true)) {
+                p01Resp(true, 'Este recebimento não pode mais ser recusado.', null, 409);
+            }
+            $motivo = p01Txt($in['motivo'] ?? null, 255) ?? p01Resp(true, 'Diga o motivo da recusa.', null, 400);
+            $st = $pdo->prepare("SELECT id FROM fin_titulo WHERE documento = ? AND situacao <> 'CANCELADO'");
+            $st->execute(['Ponto receb #' . (int) $r['id']]);
+            if ($tt = $st->fetchColumn()) {
+                p01Resp(true, 'Este recebimento já entrou na Tesouraria (título #' . $tt . '). Estorne e cancele no Contas a Receber antes de recusar.', null, 409);
+            }
+            $pdo->prepare("UPDATE fin_ponto_receb SET situacao = 'RECUSADA', motivo = ?, decidido_por = ?, decidido_em = ? WHERE id = ?")->execute([$motivo, $euId, p01Agora(), (int) $r['id']]);
+            $pdo->prepare('UPDATE fin_ponto_receb_parcela SET ativo = 0 WHERE receb_id = ?')->execute([(int) $r['id']]);
+            p01Log($pdo, 'fin_ponto_receb', (int) $r['id'], 'recusou', ['motivo' => $motivo, 'situacao_antes' => $r['situacao']]);
+            p01Resp(false, $r['situacao'] === 'BAIXADA' ? 'Recusado. Estorne também a baixa na Unymos.' : 'Recusado. A parcela voltou a ficar em aberto.');
+        }
+
+        case 'cancelamento_decidir': {
+            p01ExigeEscritorio();
+            $r = p01Receb($pdo, p01Id($in['id'] ?? null));
+            if ($r['cancel_pedido'] === null || $r['situacao'] !== 'INFORMADA') {
+                p01Resp(true, 'Não há pedido de cancelamento aberto neste recebimento.', null, 409);
+            }
+            if (!empty($in['aprovar'])) {
+                $pdo->prepare("UPDATE fin_ponto_receb SET situacao = 'CANCELADA', motivo = ?, decidido_por = ?, decidido_em = ? WHERE id = ?")
+                    ->execute([mb_substr('Pedido do ponto: ' . $r['cancel_pedido'], 0, 255), $euId, p01Agora(), (int) $r['id']]);
+                $pdo->prepare('UPDATE fin_ponto_receb_parcela SET ativo = 0 WHERE receb_id = ?')->execute([(int) $r['id']]);
+                p01Log($pdo, 'fin_ponto_receb', (int) $r['id'], 'cancelou a pedido do ponto', ['motivo' => $r['cancel_pedido']]);
+                p01Resp(false, 'Cancelado. A parcela voltou a ficar em aberto.');
+            }
+            $pdo->prepare('UPDATE fin_ponto_receb SET cancel_pedido = NULL WHERE id = ?')->execute([(int) $r['id']]);
+            p01Log($pdo, 'fin_ponto_receb', (int) $r['id'], 'negou o cancelamento', ['obs' => p01Txt($in['obs'] ?? null)]);
+            p01Resp(false, 'Pedido negado. O recebimento continua para conferir.');
+        }
+
+        case 'verificar': {
+            p01ExigeEscritorio();
+            $res = p01Verificar($pdo, min(12, max(1, (int) ($in['limite'] ?? 6))));
+            p01Resp(false, $res['baixadas'] ? $res['baixadas'] . ' baixa(s) encontrada(s) na Unymos.' : 'ok', $res);
+        }
+
+        case 'repasse_conferir':
+        case 'repasse_recusar': {
+            p01ExigeEscritorio();
+            $st = $pdo->prepare('SELECT * FROM fin_ponto_repasse WHERE id = ?');
+            $st->execute([p01Id($in['id'] ?? null) ?? 0]);
+            $rp = $st->fetch();
+            if (!$rp) {
+                p01Resp(true, 'Repasse não encontrado.', null, 404);
+            }
+            if ($rp['situacao'] !== 'PENDENTE') {
+                p01Resp(true, 'Este repasse já foi decidido.', null, 409);
+            }
+            if (p01Fechado($pdo, (int) $rp['ponto_id'], (string) $rp['competencia'])) {
+                p01Resp(true, 'O acerto deste mês já foi fechado. Peça à Gestão para reabrir.', null, 409);
+            }
+            if ($acao === 'repasse_recusar') {
+                $motivo = p01Txt($in['motivo'] ?? null, 255) ?? p01Resp(true, 'Diga o motivo.', null, 400);
+                $pdo->prepare("UPDATE fin_ponto_repasse SET situacao = 'RECUSADO', motivo = ?, conferido_por = ?, conferido_em = ? WHERE id = ?")->execute([$motivo, $euId, p01Agora(), (int) $rp['id']]);
+                p01Log($pdo, 'fin_ponto_repasse', (int) $rp['id'], 'recusou', ['motivo' => $motivo]);
+                p01Resp(false, 'Repasse recusado. O valor volta para o saldo do ponto.');
+            }
+            $valor = p01Num($in['valor'] ?? null) ?? (float) $rp['valor'];
+            if ($valor <= 0) {
+                p01Resp(true, 'Valor inválido.', null, 400);
+            }
+            $conta = p01Id($in['conta_id'] ?? null);
+            if ($rp['tipo'] !== 'SEDE' && !$conta) {
+                p01Resp(true, 'Escolha a conta onde o valor entrou.', null, 400);
+            }
+            $obs = abs($valor - (float) $rp['valor']) >= 0.01 ? 'Informado ' . p01Brl((float) $rp['valor']) . ', achado ' . p01Brl($valor) : null;
+            $pdo->prepare("UPDATE fin_ponto_repasse SET situacao = 'CONFERIDO', valor_conferido = ?, conta_id = ?, motivo = ?, conferido_por = ?, conferido_em = ? WHERE id = ?")
+                ->execute([$valor, $conta, $obs, $euId, p01Agora(), (int) $rp['id']]);
+            p01Log($pdo, 'fin_ponto_repasse', (int) $rp['id'], 'conferiu', ['valor' => $valor, 'conta_id' => $conta]);
+            $avisoTes = '';
+            try {
+                p01TesRepasse($pdo, (int) $rp['id']); // 09/12/2026: desligado até a virada
+            } catch (Throwable $e) {
+                $avisoTes = ' Atenção: ' . $e->getMessage();
+            }
+            p01Resp(false, 'Repasse conferido: ' . p01Brl($valor) . '.' . ($obs ? ' A diferença fica no saldo do ponto.' : '') . $avisoTes);
+        }
+
+        case 'acerto_fechar': {
+            p01ExigeEscritorio();
+            $p = p01Ponto($pdo, p01Id($in['ponto_id'] ?? null));
+            $pid = (int) $p['id'];
+            $comp = p01Comp($in['comp'] ?? null);
+            if (p01Fechado($pdo, $pid, $comp)) {
+                p01Resp(true, 'Este acerto já está fechado.', null, 409);
+            }
+            // meses anteriores com movimento precisam estar fechados
+            $st = $pdo->prepare("SELECT MIN(c) FROM (SELECT competencia AS c FROM fin_ponto_receb WHERE ponto_id = ? AND competencia < ? AND situacao IN " . P01_ATIVAS . "
+                                  UNION SELECT competencia FROM fin_ponto_repasse WHERE ponto_id = ? AND competencia < ? AND situacao IN ('PENDENTE','CONFERIDO')) x
+                                  WHERE NOT EXISTS (SELECT 1 FROM fin_ponto_acerto a WHERE a.ponto_id = ? AND a.competencia = x.c AND a.situacao = 'FECHADO')");
+            $st->execute([$pid, $comp, $pid, $comp, $pid]);
+            $antes = $st->fetchColumn();
+            if ($antes) {
+                p01Resp(true, 'Feche antes o acerto de ' . substr((string) $antes, 5, 2) . '/' . substr((string) $antes, 0, 4) . '.', null, 409);
+            }
+            $ac = p01Acerto($pdo, $p, $comp);
+            if ($ac['pendencias']) {
+                p01Resp(true, 'Ainda falta: ' . implode('; ', $ac['pendencias']) . '.', null, 409);
+            }
+            $pdo->beginTransaction();
+            try {
+                $titulos = p01LancarFinanceiro($pdo, $p, $comp, $ac); // 09/12/2026: desligado até a virada (continua na Unymos)
+            } catch (RuntimeException $e) {
+                $pdo->rollBack();
+                p01Resp(true, $e->getMessage(), null, 409);
+            }
+            $detalhe = json_encode(['grupos' => $ac['grupos'], 'ajudas' => $ac['ajudas'], 'comissao_regra' => $ac['comissao_regra'], 'titulos' => $titulos], JSON_UNESCAPED_UNICODE);
+            $pdo->prepare("INSERT INTO fin_ponto_acerto (ponto_id, competencia, situacao, saldo_anterior, quantidade, total_mensalidades, total_pix, comissao, ajudas, repasses, saldo_final, detalhe, fechado_por, fechado_em)
+                           VALUES (?, ?, 'FECHADO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ON DUPLICATE KEY UPDATE situacao = 'FECHADO', saldo_anterior = VALUES(saldo_anterior), quantidade = VALUES(quantidade),
+                             total_mensalidades = VALUES(total_mensalidades), total_pix = VALUES(total_pix), comissao = VALUES(comissao), ajudas = VALUES(ajudas),
+                             repasses = VALUES(repasses), saldo_final = VALUES(saldo_final), detalhe = VALUES(detalhe), fechado_por = VALUES(fechado_por), fechado_em = VALUES(fechado_em)")
+                ->execute([$pid, $comp, $ac['saldo_anterior'], $ac['quantidade'], $ac['total'], $ac['pix'], $ac['comissao'], $ac['total_ajudas'], $ac['repasses_conferidos'], $ac['saldo'], $detalhe, $euId, p01Agora()]);
+            $st = $pdo->prepare('SELECT id FROM fin_ponto_acerto WHERE ponto_id = ? AND competencia = ?');
+            $st->execute([$pid, $comp]);
+            $aid = (int) $st->fetchColumn();
+            $pdo->prepare('UPDATE fin_ponto_receb SET acerto_id = ? WHERE ponto_id = ? AND competencia = ? AND situacao IN ' . P01_ATIVAS)->execute([$aid, $pid, $comp]);
+            $pdo->prepare("UPDATE fin_ponto_repasse SET acerto_id = ? WHERE ponto_id = ? AND competencia = ? AND situacao = 'CONFERIDO'")->execute([$aid, $pid, $comp]);
+            $pdo->commit();
+            p01Log($pdo, 'fin_ponto_acerto', $aid, 'fechou', ['competencia' => $comp, 'saldo_final' => $ac['saldo']]);
+            $s = $ac['saldo'];
+            p01Resp(false, 'Acerto fechado. ' . ($titulos ? count($titulos) . ' lançamento(s) no Contas a Pagar. ' : '') . ($s > 0 ? 'O ponto continua devendo ' . p01Brl($s) . ' (vai para o mês seguinte).' : ($s < 0 ? 'Crédito de ' . p01Brl(-$s) . ' para o ponto no mês seguinte.' : 'Saldo zerado.')));
+        }
+
+        case 'acerto_reabrir': {
+            p01ExigeEscritorio();
+            if (!$euGestao) {
+                p01Resp(true, 'Só a Gestão reabre um acerto.', null, 403);
+            }
+            $p = p01Ponto($pdo, p01Id($in['ponto_id'] ?? null));
+            $comp = p01Comp($in['comp'] ?? null);
+            $st = $pdo->prepare("SELECT id, competencia FROM fin_ponto_acerto WHERE ponto_id = ? AND situacao = 'FECHADO' ORDER BY competencia DESC LIMIT 1");
+            $st->execute([(int) $p['id']]);
+            $ult = $st->fetch();
+            if (!$ult || $ult['competencia'] !== $comp) {
+                p01Resp(true, 'Só dá para reabrir o último acerto fechado do ponto.', null, 409);
+            }
+            $st = $pdo->prepare('SELECT detalhe FROM fin_ponto_acerto WHERE id = ?');
+            $st->execute([(int) $ult['id']]);
+            $tit = (array) ((json_decode((string) $st->fetchColumn(), true) ?: [])['titulos'] ?? []);
+            if ($tit) {
+                $st = $pdo->prepare("SELECT COUNT(*) FROM fin_titulo WHERE id IN (" . implode(',', array_map('intval', $tit)) . ") AND situacao <> 'CANCELADO'");
+                $st->execute();
+                if ((int) $st->fetchColumn() > 0) {
+                    p01Resp(true, 'Este acerto gerou lançamentos no Contas a Pagar (títulos ' . implode(', ', array_map(fn($i) => '#' . $i, $tit)) . '). Estorne e cancele esses títulos antes de reabrir.', null, 409);
+                }
+            }
+            $pdo->prepare("UPDATE fin_ponto_acerto SET situacao = 'REABERTO', reaberto_por = ?, reaberto_em = ? WHERE id = ?")->execute([$euId, p01Agora(), (int) $ult['id']]);
+            $pdo->prepare('UPDATE fin_ponto_receb SET acerto_id = NULL WHERE acerto_id = ?')->execute([(int) $ult['id']]);
+            $pdo->prepare('UPDATE fin_ponto_repasse SET acerto_id = NULL WHERE acerto_id = ?')->execute([(int) $ult['id']]);
+            p01Log($pdo, 'fin_ponto_acerto', (int) $ult['id'], 'reabriu', ['competencia' => $comp]);
+            p01Resp(false, 'Acerto reaberto.');
+        }
+
+        case 'ajuda_salvar': {
+            if (!$euConfig) {
+                p01Resp(true, 'Só a Gestão ou quem cuida das Configurações do Financeiro muda as ajudas de custo.', null, 403);
+            }
+            $id = p01Id($in['id'] ?? null);
+            $nome = p01Txt($in['nome'] ?? null, 80) ?? p01Resp(true, 'Dê um nome à ajuda de custo.', null, 400);
+            $valor = p01Num($in['valor'] ?? null);
+            if ($valor === null || $valor < 0) {
+                p01Resp(true, 'Informe o valor por mês.', null, 400);
+            }
+            $ativo = array_key_exists('ativo', $in) ? (int) !empty($in['ativo']) : 1;
+            if ($id) {
+                $pdo->prepare('UPDATE fin_ponto_ajuda SET nome = ?, valor = ?, ativo = ?, alterado_por = ?, alterado_em = ? WHERE id = ?')->execute([$nome, $valor, $ativo, $euId, p01Agora(), $id]);
+            } else {
+                $p = p01Ponto($pdo, p01Id($in['ponto_id'] ?? null));
+                $pdo->prepare('INSERT INTO fin_ponto_ajuda (ponto_id, nome, valor, ativo, criado_por) VALUES (?, ?, ?, 1, ?)')->execute([(int) $p['id'], $nome, $valor, $euId]);
+                $id = (int) $pdo->lastInsertId();
+            }
+            p01Log($pdo, 'fin_ponto_ajuda', $id, 'salvou', ['nome' => $nome, 'valor' => $valor, 'ativo' => $ativo]);
+            p01Resp(false, $ativo ? 'Ajuda de custo salva.' : 'Ajuda de custo retirada.', ['id' => $id]);
+        }
+
+        case 'fin_cfg_salvar': {
+            if (!$euGestao) {
+                p01Resp(true, 'Só a Gestão muda o lançamento no financeiro.', null, 403);
+            }
+            $cfg = ['ligado' => !empty($in['ligado']) ? 1 : 0, 'natureza_comissao' => p01Id($in['natureza_comissao'] ?? null),
+                    'natureza_ajuda' => p01Id($in['natureza_ajuda'] ?? null), 'area_id' => p01Id($in['area_id'] ?? null),
+                    'tesouraria' => !empty($in['tesouraria']) ? 1 : 0, 'natureza_mensalidade' => p01Id($in['natureza_mensalidade'] ?? null)];
+            if ($cfg['ligado'] && (!$cfg['natureza_comissao'] || !$cfg['natureza_ajuda'] || !$cfg['area_id'])) {
+                p01Resp(true, 'Para ligar, escolha a natureza da comissão, a das ajudas de custo e a área.', null, 400);
+            }
+            if ($cfg['tesouraria'] && (!$cfg['natureza_mensalidade'] || !$cfg['area_id'])) {
+                p01Resp(true, 'Para ligar a Tesouraria, escolha a natureza da mensalidade e a área.', null, 400);
+            }
+            $v = json_encode($cfg);
+            $pdo->prepare("INSERT INTO chat_config (chave, valor) VALUES ('pontos_fin_cfg', :v) ON DUPLICATE KEY UPDATE valor = :v2")->execute([':v' => $v, ':v2' => $v]);
+            p01Log($pdo, 'fin_ponto', null, 'lançamento no financeiro', $cfg);
+            p01Resp(false, $cfg['ligado'] ? 'Lançamento no financeiro ligado: os próximos acertos fechados vão para o Contas a Pagar.' : 'Configuração salva (lançamento desligado).');
+        }
+
+        case 'limites': {
+            if (!$euConfig) {
+                p01Resp(true, 'Sem permissão.', null, 403);
+            }
+            $p = p01Ponto($pdo, p01Id($in['ponto_id'] ?? null));
+            $saldo = p01Num($in['limite_saldo'] ?? null);
+            $dias = isset($in['limite_dias']) && $in['limite_dias'] !== '' && $in['limite_dias'] !== null ? max(1, (int) $in['limite_dias']) : null;
+            $pdo->prepare('UPDATE fin_ponto SET limite_saldo = ?, limite_dias = ? WHERE id = ?')->execute([$saldo, $dias, (int) $p['id']]);
+            p01Log($pdo, 'fin_ponto', (int) $p['id'], 'limites', ['limite_saldo' => $saldo, 'limite_dias' => $dias]);
+            p01Resp(false, 'Limites salvos.');
+        }
+    }
+    p01Resp(true, 'Ação desconhecida.', null, 400);
+} catch (PDOException $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log('[ponto_01] banco: ' . $e->getMessage());
+    p01Resp(true, 'Não foi possível concluir agora (banco). Tente de novo.', null, 500);
+}
