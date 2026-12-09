@@ -1116,27 +1116,36 @@ function AbaOrcamento({ cad, avisar }: { cad: Cadastros; avisar: (m: string) => 
 /* ============================== pontos de recebimento ============================== */
 
 function AbaPontos({ cad, salvar }: { cad: Cadastros; salvar: Salvar }) {
-    const [ed, setEd] = useState<Record<number, { tipo: string; valor: string }>>({});
+    const [ed, setEd] = useState<Record<number, { tipo: string; valor: string; usuario: string }>>({}); // 08/12/2026: + login do ponto (ponto_01.php)
     const [novo, setNovo] = useState({ cidade: '', responsavel: '' });
     return (
         <>
             <Caixa>
-                <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.8fr)_240px_120px_auto] gap-3 bg-[#F6F8FB] px-4 py-2.5 text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478] dark:bg-[#1C2334] dark:text-[#AEB9CF] lg:grid">
+                <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.8fr)_200px_240px_120px_auto] gap-3 bg-[#F6F8FB] px-4 py-2.5 text-[12px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478] dark:bg-[#1C2334] dark:text-[#AEB9CF] lg:grid">
                     <span>Ponto</span>
                     <span>Cidade</span>
                     <span>Responsável</span>
+                    <span>Login no Conecta</span>
                     <span>Comissão</span>
                     <span className="text-right">Valor</span>
                     <span />
                 </div>
                 {cad.pontos.map((p) => {
-                    const e = ed[p.id] ?? { tipo: p.comissao_tipo ?? '', valor: p.comissao_valor !== null ? String(p.comissao_valor).replace('.', ',') : '' };
+                    const e = ed[p.id] ?? { tipo: p.comissao_tipo ?? '', valor: p.comissao_valor !== null ? String(p.comissao_valor).replace('.', ',') : '', usuario: p.usuario_id ? String(p.usuario_id) : '' };
                     const mudou = !!ed[p.id];
                     return (
-                        <div key={p.id} className="grid grid-cols-2 items-center gap-2 border-t border-[#EEF2F7] px-4 py-2.5 text-[14.5px] dark:border-white/[0.06] lg:grid-cols-[minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.8fr)_240px_120px_auto] lg:gap-3">
+                        <div key={p.id} className="grid grid-cols-2 items-center gap-2 border-t border-[#EEF2F7] px-4 py-2.5 text-[14.5px] dark:border-white/[0.06] lg:grid-cols-[minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.8fr)_200px_240px_120px_auto] lg:gap-3">
                             <b>{p.nome}</b>
                             <span>{p.cidade}</span>
                             <span className="hidden lg:block">{p.responsavel}</span>
+                            <select className={CAMPO_P} value={e.usuario} onChange={(x) => setEd({ ...ed, [p.id]: { ...e, usuario: x.target.value } })} aria-label="Login do ponto no Conecta">
+                                <option value="">Sem login</option>
+                                {cad.usuarios.map((u) => (
+                                    <option key={u.id} value={u.id}>
+                                        {u.nome}
+                                    </option>
+                                ))}
+                            </select>
                             <select className={CAMPO_P} value={e.tipo} onChange={(x) => setEd({ ...ed, [p.id]: { ...e, tipo: x.target.value } })} aria-label="Forma da comissão">
                                 <option value="">Sem comissão definida</option>
                                 <option value="FIXO">Valor fixo por mensalidade</option>
@@ -1156,7 +1165,7 @@ function AbaPontos({ cad, salvar }: { cad: Cadastros; salvar: Salvar }) {
                                 className={mudou ? BTN_PEQ_PRI : BTN_PEQ}
                                 disabled={!mudou}
                                 onClick={async () => {
-                                    const ok = await salvar('ponto', { id: p.id, nome: p.nome, cidade: p.cidade, responsavel: p.responsavel, usuario_id: p.usuario_id, conta_id: p.conta_id, comissao_tipo: e.tipo || null, comissao_valor: e.valor, ativo: p.ativo });
+                                    const ok = await salvar('ponto', { id: p.id, nome: p.nome, cidade: p.cidade, responsavel: p.responsavel, usuario_id: e.usuario ? Number(e.usuario) : null, conta_id: p.conta_id, comissao_tipo: e.tipo || null, comissao_valor: e.valor, ativo: p.ativo });
                                     if (ok) {
                                         const c = { ...ed };
                                         delete c[p.id];
@@ -1183,7 +1192,13 @@ function AbaPontos({ cad, salvar }: { cad: Cadastros; salvar: Salvar }) {
                     <IconPlus size={16} /> Incluir ponto
                 </button>
             </div>
-            <div className={SUB}>A comissão é calculada sobre cada mensalidade recebida pelo ponto (etapa 3, contas a receber) e vai para o contas a pagar. Mudar a regra não altera o que já foi calculado.</div>
+            <div className={SUB}>
+                O login é o usuário que o ponto usa na tela Ponto de Recebimento (/ponto). A comissão é calculada sobre cada mensalidade recebida pelo ponto; as ajudas de custo, os avisos e o acerto do mês ficam em{' '}
+                <Link href="/pontos" className="font-bold underline">
+                    Conciliação dos pontos
+                </Link>
+                . Mudar a regra não altera acertos já fechados.
+            </div>
         </>
     );
 }
