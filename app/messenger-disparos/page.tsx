@@ -59,10 +59,12 @@ const GATILHOS: Record<string, [string, [string, string][]]> = {
     venc: ["Vencimento da mensalidade", [["-3", "3 dias antes do vencimento"], ["-2", "2 dias antes do vencimento"], ["-1", "1 dia antes do vencimento"], ["0", "No dia do vencimento"], ["1", "1 dia depois do vencimento"], ["2", "2 dias depois do vencimento"]]],
     atraso: ["Mensalidades em atraso", [["5", "5 dias após o vencimento"], ["10", "10 dias após o vencimento"], ["15", "15 dias após o vencimento"], ["20", "20 dias após o vencimento"], ["30", "30 dias após o vencimento"]]],
     novo: ["Contrato novo (boas-vindas)", [["0", "No dia em que aparece o contrato"]]],
+    // 09/12/2026: recibo "Pagamento recebido" (ponto de recebimento, Pix pago e baixas da Unymos)
+    pago: ["Mensalidade paga (recibo)", [["0", "Assim que o pagamento é registrado"]]],
 };
 /** Texto do "quando" de um automático. Dias livres (27/11/2026): negativo = antes do vencimento, positivo = depois. */
 const rotuloQuando = (gat: string, quando: string) => {
-    if (gat === "novo") return GATILHOS.novo[1][0][1];
+    if (gat === "novo" || gat === "pago") return GATILHOS[gat][1][0][1];
     const n = parseInt(quando, 10) || 0;
     if (n === 0) return gat === "venc" ? "No dia do vencimento" : GATILHOS[gat]?.[0] || "";
     const d = `${Math.abs(n)} ${Math.abs(n) === 1 ? "dia" : "dias"}`;
@@ -72,7 +74,7 @@ const MAX_DIAS_GATILHO = 90;
 const BOTOES: Record<string, string> = { pix: "Pagar com Pix", app: "Acessar meu contrato (app do associado)", falar: "Falar com o Plano PAI", "": "Sem botão" };
 const DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const EMOJIS = ["😊", "🙂", "👋", "🙏", "💛", "💙", "🌻", "✨", "✅", "📅", "⏰", "📌", "💳", "💰", "📲", "💬", "🎉", "🎂", "🤝", "❤️", "👍", "☀️", "🕊️", "📞"];
-const ORIGENS: Record<string, string> = { auto: "Automático", campanha: "Campanha", teste: "Envio de teste" };
+const ORIGENS: Record<string, string> = { auto: "Automático", campanha: "Campanha", teste: "Envio de teste", recibo: "Recibo de pagamento" };
 const PALAVRAS_MKT = /(desconto|promo|oferta|aproveite|parceir|você sabia|novidade|conheça|indique|sorteio|grátis)/i;
 
 const BTN = "inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-xl px-4 text-[14.5px] font-extrabold leading-none disabled:opacity-50";
@@ -1009,7 +1011,7 @@ export default function CampanhasLembretesPage() {
                                                     {Object.entries(GATILHOS).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}
                                                 </select>
                                             </label>
-                                            {form.gat === "novo" ? (
+                                            {form.gat === "novo" || form.gat === "pago" ? (
                                                 <label><span className={ROTULO}>Dia</span>
                                                     <select className={CAMPO} value={form.quando} onChange={(e) => mudar({ quando: e.target.value })}>
                                                         {(GATILHOS[form.gat]?.[1] || []).map(([v, r]) => <option key={v} value={v}>{r}</option>)}
@@ -1036,6 +1038,7 @@ export default function CampanhasLembretesPage() {
                                             <label><span className={ROTULO}>Sai a partir de</span><input type="time" className={CAMPO} value={form.hora} onChange={(e) => mudar({ hora: e.target.value })} /></label>
                                             <label><span className={ROTULO}>Até</span><input type="time" className={CAMPO} value={form.ate} onChange={(e) => mudar({ ate: e.target.value })} /></label>
                                         </div>
+                                        {form.gat === "pago" && <p className={`mt-2 ${MUDO}`}>O recibo sai na hora em que o pagamento é registrado: lançamento do ponto de recebimento, Pix pago e as baixas da Unymos (lidas a cada 15 minutos). Uma parcela nunca recebe dois recibos. Dias da semana e horário não valem para ele.</p>}
                                         {form.gat === "novo" && <p className={`mt-2 ${MUDO}`}>Os contratos novos aparecem pela cópia diária da Unymos (cron da madrugada). No primeiro dia ligado, o sistema só marca de onde começar.</p>}
                                     </div>
                                 ) : (

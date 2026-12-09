@@ -108,6 +108,7 @@ import { getOperationalTimestamp } from "@/lib/offline/clock";
 import { getOfflineDeviceId } from "@/lib/offline/device";
 import { newOfflineId } from "@/lib/offline/db";
 import { saveOfflineMaterialCheck } from "@/lib/offline/material-checks";
+import { AvisoPagoNoPonto } from "@/app/ponto/components/ponto"; // 09/12/2026: pagamento informado por ponto de recebimento
 import {
   createLocalAttendance,
   getLocalAttendance,
@@ -4656,6 +4657,7 @@ export default function AcompanhamentoPage() {
               {pessoasContratoPAI.map((pessoa,i) => <option key={`${i}-${pessoa.nome}`} value={String(i)}>{pessoa.nome} · {pessoa.tipo === "T" ? "Titular" : pessoa.tipo === "D" ? "Dependente" : pessoa.tipo === "A" ? "Agregado" : pessoa.tipo}</option>)}
             </select>
             {contratoSelecionadoPAI && <p className="mt-1 text-xs text-slate-600">Contrato: {contratoSelecionadoPAI.contrato}. Ao selecionar, o nascimento será preenchido somente quando disponível.</p>}
+            {contratoSelecionadoPAI ? <AvisoPagoNoPonto contrato={contratoSelecionadoPAI.contrato} className="mt-2" /> : null}
           </div>
         ) : undefined}
         osCampos={osCampos}

@@ -15,6 +15,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { carregarItensOS } from "@/app/os/components/ItensOSAjuste";
 import OSDoAtendimento from "@/app/os/components/OSDoAtendimento";
+import { AvisoPagoNoPonto } from "@/app/ponto/components/ponto"; // 09/12/2026
 
 const API_BASE = "https://api.planoassistencialintegrado.com.br";
 const OS_API = `${API_BASE}/os_principal.php`;
@@ -1216,6 +1217,7 @@ export function SecaoOSAtendimento({
                                 <span className={ROTULO_CAMPO}>Contrato do titular</span>
                                 <input className={CAMPO_V2} disabled={disabled} value={valores.contrato_numero} onChange={(e) => onChange({ contrato_numero: e.target.value })} placeholder="Número do contrato" maxLength={40} />
                             </label>
+                            <AvisoPagoNoPonto contrato={valores.contrato_numero} className="sm:col-span-2" />
                         </div>
                     ) : null}
 

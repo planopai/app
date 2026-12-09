@@ -32,7 +32,7 @@ export const MENU_APROVADO: ConfigMenu = {
         m("financeiro", "Financeiro", "OS, contas, caixas e resultados", "currency-dollar", [
             ["minhasos", "Ordem de Serviço"], ["financeiro", "Ordem de Serviço"], ["os-relatorio", "Ordem de Serviço"], ["convenio", "Ordem de Serviço"],
             ["contas-pagar", "Saídas"], ["cartao-credito", "Saídas"], ["abastecimentos", "Saídas"],
-            ["tesouraria", "Dinheiro e Recebimentos"], ["contas-receber", "Dinheiro e Recebimentos"], ["messenger-comprovantes", "Dinheiro e Recebimentos"],
+            ["tesouraria", "Dinheiro e Recebimentos"], ["pontos", "Dinheiro e Recebimentos"], ["contas-receber", "Dinheiro e Recebimentos"], ["messenger-comprovantes", "Dinheiro e Recebimentos"],
             ["dre", "Resultados"], ["fluxo-caixa", "Resultados"], ["fin-orcamento", "Resultados"], ["resultados", "Resultados"], ["financeiro-config", "Resultados"],
         ]),
         m("pessoal", "Pessoal", "Folha de pagamento dos colaboradores", "wallet", [

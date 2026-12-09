@@ -654,6 +654,7 @@ function AbaCadastro({ avisar }: { avisar: (m: string) => void }) {
     if (!pontos) return null;
     return (
         <>
+            <LancamentoFinanceiro avisar={avisar} />
             <div className={NOTA}>
                 As ajudas de custo são valores fixos por mês, além da comissão, descontados em todo acerto. Mudanças valem para os acertos ainda não fechados. O login de cada ponto e a
                 comissão ficam em Financeiro › Configurações › Pontos de recebimento.
@@ -720,5 +721,78 @@ function AbaCadastro({ avisar }: { avisar: (m: string) => void }) {
                     })}
             </div>
         </>
+    );
+}
+
+/* ============================== lançamento no financeiro (09/12/2026) ============================== */
+
+type FinCfg = { cfg: { ligado: boolean; natureza_comissao: number | null; natureza_ajuda: number | null; area_id: number | null }; naturezas: { id: number; nome: string }[]; areas: { id: number; nome: string }[]; pode: boolean };
+
+/** Comissão e ajudas no Contas a Pagar ao fechar o acerto. Desligado enquanto o lançamento continua na Unymos. */
+function LancamentoFinanceiro({ avisar }: { avisar: (m: string) => void }) {
+    const [d, setD] = useState<FinCfg | null>(null);
+    const [f, setF] = useState<FinCfg['cfg'] | null>(null);
+    useEffect(() => {
+        api(URL_P, 'fin_cfg')
+            .then((j) => {
+                setD(j.dados);
+                setF(j.dados.cfg);
+            })
+            .catch(() => setD(null));
+    }, []);
+    if (!d || !f) return null;
+    const sel = (v: number | null, k: keyof FinCfg['cfg'], lista: { id: number; nome: string }[], rotulo: string) => (
+        <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[13px] font-bold text-[#5B6478]">
+            {rotulo}
+            <select className={CAMPO_P} disabled={!d.pode} value={v ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">Escolha</option>
+                {lista.map((x) => (
+                    <option key={x.id} value={x.id}>
+                        {x.nome}
+                    </option>
+                ))}
+            </select>
+        </label>
+    );
+    return (
+        <div className={`${CARTAO} flex flex-col gap-3 p-4`}>
+            <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[17px] font-extrabold">Lançamento no financeiro do Conecta</h2>
+                <span className={`${SELO} ${f.ligado ? S_OK : S_AVISO}`}>{f.ligado ? 'Ligado' : 'Desligado: comissão e ajudas seguem na Unymos'}</span>
+            </div>
+            <div className={SUB}>
+                Ligado, cada acerto fechado gera no Contas a Pagar um título já pago para a comissão e um para cada ajuda de custo, na competência do acerto, saindo do caixa do
+                ponto. Ligar só na virada, para não contar duas vezes na DRE.
+            </div>
+            <div className="flex flex-wrap gap-3">
+                {sel(f.natureza_comissao, 'natureza_comissao', d.naturezas, 'Natureza da comissão')}
+                {sel(f.natureza_ajuda, 'natureza_ajuda', d.naturezas, 'Natureza das ajudas de custo')}
+                {sel(f.area_id, 'area_id', d.areas, 'Área')}
+            </div>
+            {d.pode ? (
+                <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-[14px] font-bold">
+                        <input type="checkbox" checked={f.ligado} onChange={(e) => setF({ ...f, ligado: e.target.checked })} /> Lançar no financeiro ao fechar o acerto
+                    </label>
+                    <button
+                        type="button"
+                        className={BTN_PEQ_PRI}
+                        onClick={async () => {
+                            try {
+                                const j = await api(URL_P, 'fin_cfg_salvar', f);
+                                avisar(j.msg);
+                            } catch (e: any) {
+                                const m = mensagemErro(e, 'Não foi possível salvar.');
+                                if (m) avisar(m);
+                            }
+                        }}
+                    >
+                        Salvar
+                    </button>
+                </div>
+            ) : (
+                <div className={SUB}>Só a Gestão muda esta configuração.</div>
+            )}
+        </div>
     );
 }

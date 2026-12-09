@@ -70,6 +70,7 @@ import { IconReceipt2 } from "@tabler/icons-react"; // 06/11/2026: Folha do mês
 import { IconStars, IconCoin, IconRoute } from "@tabler/icons-react"; // 09/11/2026: avaliação, comissões e viagens
 import { IconReceipt, IconCreditCard, IconAdjustmentsDollar } from "@tabler/icons-react"; // 11/11/2026: financeiro da empresa
 import { IconBuildingBank } from "@tabler/icons-react"; // 12/11/2026: Tesouraria
+import { IconMapPinDollar } from "@tabler/icons-react"; // 09/12/2026: Pontos de Recebimento
 import { IconGasStation } from "@tabler/icons-react"; // 01/12/2026: Abastecimentos
 import { IconCash } from "@tabler/icons-react"; // 12/11/2026: Contas a receber
 import { IconReportMoney, IconChartLine, IconTargetArrow } from "@tabler/icons-react"; // 17/11/2026: DRE, Fluxo de Caixa e Provisão
@@ -189,6 +190,7 @@ export const MODULOS: Modulo[] = [
             { id: "abastecimentos", titulo: "Abastecimentos", desc: "Faturas do posto, cupons e consumo dos veículos", href: "/abastecimentos", slugs: ["abastecimentos", "gestao"], icone: IconGasStation, secao: "Financeiro da empresa" },
             { id: "financeiro-config", titulo: "Configurações do financeiro", desc: "Plano de contas, contas, áreas e orçamento", href: "/financeiro-config", slugs: ["fin-config", "gestao"], icone: IconAdjustmentsDollar, secao: "Financeiro da empresa" },
             { id: "tesouraria", titulo: "Tesouraria", desc: "Caixas, bancos, transferências e conciliação", href: "/tesouraria", slugs: ["tesouraria", "tesouraria-gestao", "gestao"], icone: IconBuildingBank, secao: "Financeiro da empresa" },
+            { id: "pontos", titulo: "Pontos de recebimento", desc: "Conferência, repasses e acerto dos pontos", href: "/pontos", slugs: ["pontos-conciliacao", "gestao"], icone: IconMapPinDollar, secao: "Financeiro da empresa" }, // 09/12/2026
             { id: "resultados", titulo: "Resultados", desc: "DRE, fluxo de caixa, ISS retido e contador", href: "/resultados", slugs: ["resultados-config", "gestao"], icone: IconChartBar, secao: "Financeiro da empresa" },
             // 17/11/2026: Resultados dividido em DRE, Fluxo de Caixa e Fechamento e Contador (/resultados); Provisão saiu das Configurações
             { id: "dre", titulo: "DRE", desc: "Resultado do mês por competência ou caixa", href: "/dre", slugs: ["dre", "gestao"], icone: IconReportMoney, secao: "Financeiro da empresa" },

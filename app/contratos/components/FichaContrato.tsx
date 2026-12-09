@@ -11,6 +11,7 @@ import { type Base, type Beneficiario, type Bonificacao, brl, CampoData, Combo, 
 import { benefParaEnvio, benefVazio, JanelaBenef } from "./Benef";
 import { CamposTitular, type TitularForm, titularDeDados, titularParaEnvio, titularProblemas, titularVazio } from "./Titular";
 import { AvisoObitos } from "./Obitos";
+import { AvisoPagoNoPonto } from "@/app/ponto/components/ponto"; // 09/12/2026
 import Financeiro from "./Financeiro";
 
 type Sub = "contrato" | "benef" | "vendas" | "fin" | "transp" | "hist";
@@ -116,6 +117,7 @@ export default function FichaContrato({ id, base, recarregarBase, avisar, onVolt
                 <span className={`${SELO} ${SIT_SELO[c.situacao]}`}>{c.situacao_nome}</span>
                 {c.bon_pendentes ? <span className={`${SELO} ${S_BON.pendente[1]}`}>Bonificação aguardando a Gestão</span> : null}
             </div>
+            <AvisoPagoNoPonto contrato={c.numero} />
             {aberto ? <AvisoObitos obitos={f.obitos || []} hoje={base.hoje} gravar={gravar} /> : null}
             {aberto && c.titular_falecido ? (
                 <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#FCF3CC] px-4 py-3 text-[14px] text-[#7A5D00] dark:bg-[#F2CB3F]/15 dark:text-[#F2CB3F]">

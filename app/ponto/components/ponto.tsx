@@ -774,3 +774,46 @@ function MeuCaixa({ d, voltar, avisar, recarregar }: { d: Meu; voltar: () => voi
         </>
     );
 }
+
+/* ============================== aviso no atendimento, na OS e na ficha do contrato (09/12/2026) ============================== */
+
+type PendenteContrato = { id: number; ponto: string; recebido_em: string; valor: number; forma: 'DINHEIRO' | 'PIX'; situacao: string; vencimentos: string[] };
+
+/**
+ * Aviso amarelo quando o contrato tem pagamento lançado por um ponto de recebimento e ainda não conferido/baixado.
+ * O lançamento do ponto não deixa o contrato em dia: quem decide é o escritório (Conciliação dos pontos).
+ */
+export function AvisoPagoNoPonto({ contrato, className = '' }: { contrato?: string | null; className?: string }) {
+    const [lista, setLista] = useState<PendenteContrato[]>([]);
+    const num = String(contrato ?? '').replace(/\D/g, '').replace(/^0+/, '');
+    useEffect(() => {
+        if (!num) {
+            setLista([]);
+            return;
+        }
+        let vivo = true;
+        const t = setTimeout(() => {
+            api(URL_P, 'pendentes_contrato', undefined, `&n=${num}`)
+                .then((j) => vivo && setLista(j.dados || []))
+                .catch(() => vivo && setLista([]));
+        }, 500);
+        return () => {
+            vivo = false;
+            clearTimeout(t);
+        };
+    }, [num]);
+    if (!lista.length) return null;
+    return (
+        <div className={`rounded-xl bg-[#FCF3CC] px-3.5 py-3 text-[14px] leading-snug text-[#5C4600] dark:bg-[#F2CB3F]/15 dark:text-[#F2CB3F] ${className}`}>
+            <b>Pagamento informado por ponto de recebimento, ainda não confirmado pelo escritório.</b>
+            {lista.map((p) => (
+                <div key={p.id}>
+                    {p.ponto} · {quando(p.recebido_em)} · {brl(p.valor)} ({p.forma === 'PIX' ? 'Pix aguardando' : 'dinheiro'}) · parcela{p.vencimentos.length === 1 ? '' : 's'} de{' '}
+                    {p.vencimentos.map((v) => dataBR(v)).join(', ')} ·{' '}
+                    {p.situacao === 'CONFERIDA' ? 'conferido, aguardando baixa na Unymos' : p.situacao === 'PIX_PEND' ? 'Pix não pago ainda' : 'aguardando conferência'}
+                </div>
+            ))}
+            <div className="mt-1">Até a conferência, essas parcelas não contam como pagas para a cobertura. Confirme com o financeiro.</div>
+        </div>
+    );
+}
