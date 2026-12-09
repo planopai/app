@@ -726,7 +726,7 @@ function AbaCadastro({ avisar }: { avisar: (m: string) => void }) {
 
 /* ============================== lançamento no financeiro (09/12/2026) ============================== */
 
-type FinCfg = { cfg: { ligado: boolean; natureza_comissao: number | null; natureza_ajuda: number | null; area_id: number | null }; naturezas: { id: number; nome: string }[]; areas: { id: number; nome: string }[]; pode: boolean };
+type FinCfg = { cfg: { ligado: boolean; natureza_comissao: number | null; natureza_ajuda: number | null; area_id: number | null; tesouraria: boolean; natureza_mensalidade: number | null }; naturezas: { id: number; nome: string }[]; areas: { id: number; nome: string }[]; pode: boolean };
 
 /** Comissão e ajudas no Contas a Pagar ao fechar o acerto. Desligado enquanto o lançamento continua na Unymos. */
 function LancamentoFinanceiro({ avisar }: { avisar: (m: string) => void }) {
@@ -758,21 +758,27 @@ function LancamentoFinanceiro({ avisar }: { avisar: (m: string) => void }) {
         <div className={`${CARTAO} flex flex-col gap-3 p-4`}>
             <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[17px] font-extrabold">Lançamento no financeiro do Conecta</h2>
-                <span className={`${SELO} ${f.ligado ? S_OK : S_AVISO}`}>{f.ligado ? 'Ligado' : 'Desligado: comissão e ajudas seguem na Unymos'}</span>
+                <span className={`${SELO} ${f.ligado ? S_OK : S_AVISO}`}>{f.ligado ? 'Comissão e ajudas: ligado' : 'Comissão e ajudas: desligado (seguem na Unymos)'}</span>
+                <span className={`${SELO} ${f.tesouraria ? S_OK : S_AVISO}`}>{f.tesouraria ? 'Tesouraria: ligada' : 'Tesouraria: desligada'}</span>
             </div>
             <div className={SUB}>
                 Ligado, cada acerto fechado gera no Contas a Pagar um título já pago para a comissão e um para cada ajuda de custo, na competência do acerto, saindo do caixa do
-                ponto. Ligar só na virada, para não contar duas vezes na DRE.
+                ponto. Com a Tesouraria ligada, cada recebimento em dinheiro baixado entra no caixa do ponto (título a receber já pago) e cada repasse conferido vira
+                transferência do caixa do ponto para a conta escolhida. Ligar só na virada, para não contar duas vezes na DRE e no caixa.
             </div>
             <div className="flex flex-wrap gap-3">
                 {sel(f.natureza_comissao, 'natureza_comissao', d.naturezas, 'Natureza da comissão')}
                 {sel(f.natureza_ajuda, 'natureza_ajuda', d.naturezas, 'Natureza das ajudas de custo')}
                 {sel(f.area_id, 'area_id', d.areas, 'Área')}
+                {sel(f.natureza_mensalidade, 'natureza_mensalidade', d.naturezas, 'Natureza da mensalidade (Tesouraria)')}
             </div>
             {d.pode ? (
                 <div className="flex flex-wrap items-center gap-3">
                     <label className="flex items-center gap-2 text-[14px] font-bold">
                         <input type="checkbox" checked={f.ligado} onChange={(e) => setF({ ...f, ligado: e.target.checked })} /> Lançar no financeiro ao fechar o acerto
+                    </label>
+                    <label className="flex items-center gap-2 text-[14px] font-bold">
+                        <input type="checkbox" checked={f.tesouraria} onChange={(e) => setF({ ...f, tesouraria: e.target.checked })} /> Lançar recebimentos e repasses na Tesouraria
                     </label>
                     <button
                         type="button"
