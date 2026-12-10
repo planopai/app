@@ -41,13 +41,64 @@ export async function msgGet<T = any>(acao: string, params: Record<string, any> 
     return j.dados as T;
 }
 
+/**
+ * Ações que podem passar de 100 s (limite do Cloudflare, na frente da api desde 09/12/2026).
+ * Vão com `_job=1`: o servidor responde na hora com o número da tarefa, continua sozinho e a tela
+ * consulta `job_status` até terminar. Para quem chama, nada muda: msgPost devolve a resposta final.
+ */
+const ACOES_DEMORADAS = new Set([
+    "apr_analisar",
+    "apr_comando_conferir",
+    "apr_comando_salvar",
+    "contratos_copia_atualizar",
+    "ia_cenario_passo",
+    "ia_cenario_avaliar",
+    "ia_cenario_gerar",
+    "ia_cenario_salvar",
+]);
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function acompanharTarefa(tarefa: string) {
+    const inicio = Date.now();
+    let pausa = 1500;
+    while (Date.now() - inicio < 15 * 60 * 1000) {
+        await esperar(pausa);
+        pausa = Math.min(pausa + 500, 4000);
+        let e: any;
+        try {
+            e = (await apiJson(urlCom(MESSENGER_API, "job_status", { id: tarefa }))).dados;
+        } catch (err: any) {
+            if (err?.status === 404 || err?.message === "Sessão expirada.") throw err;
+            continue; // falha momentânea de rede: tenta de novo
+        }
+        if (e?.em_andamento) continue;
+        const r = e?.resposta ?? {};
+        const status = Number(e?.status || 200);
+        if (status === 401 || r?.need_login) {
+            window.location.href = LOGIN_URL;
+            throw new Error("Sessão expirada.");
+        }
+        if (status >= 400 || r?.erro) {
+            const erro: any = new Error(r?.msg || `Falha na requisição (${status}).`);
+            erro.detalhe = r;
+            erro.status = status;
+            throw erro;
+        }
+        return r;
+    }
+    throw new Error("A tarefa está demorando mais que o normal. Confira o resultado daqui a alguns minutos.");
+}
+
 /** POST (JSON) no messenger.php — devolve a resposta inteira ({ erro, msg, dados }). */
 export async function msgPost(acao: string, corpo: Record<string, any> = {}) {
-    return apiJson(`${MESSENGER_API}?action=${encodeURIComponent(acao)}`, {
+    const demorada = ACOES_DEMORADAS.has(acao);
+    const j = await apiJson(`${MESSENGER_API}?action=${encodeURIComponent(acao)}${demorada ? "&_job=1" : ""}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(corpo),
     });
+    const tarefa = demorada ? j?.dados?._tarefa : null;
+    return tarefa ? acompanharTarefa(String(tarefa)) : j; // servidor sem tarefas responde direto, como antes
 }
 
 export async function barraGet<T = any>(acao: string, params: Record<string, any> = {}, redirecionar = true): Promise<T> {
