@@ -75,6 +75,7 @@ import { IconGasStation } from "@tabler/icons-react"; // 01/12/2026: Abastecimen
 import { IconCash } from "@tabler/icons-react"; // 12/11/2026: Contas a receber
 import { IconReportMoney, IconChartLine, IconTargetArrow } from "@tabler/icons-react"; // 17/11/2026: DRE, Fluxo de Caixa e Provisão
 import { IconPackageImport } from "@tabler/icons-react"; // 25/11/2026: Entrada de Mercadoria
+import { IconAirConditioning } from "@tabler/icons-react"; // 11/12/2026: Ar Condicionados das salas
 
 export type Icone = React.ElementType<any>;
 
@@ -140,6 +141,8 @@ export const MODULOS: Modulo[] = [
             { id: "coroas", titulo: "Coroa de Flores", desc: "Coroas naturais e artificiais", href: "/coroa-de-flores", slugs: ["coroa-de-flores"], icone: IconFlower, selo: "coroas" },
             // 13/11/2026: TVs das salas (painel de fora + TV de dentro) pelo app, via agente do PC do Memorial
             { id: "salas-tv", titulo: "Salas do Memorial", desc: "Ligar e desligar as TVs das salas", href: "/salas-tv", slugs: ["salas-tv"], icone: IconDeviceTv },
+            // 11/12/2026: Ar-condicionado das salas pelo app (via ar.php → nuvem Positivo/Tuya). slugs ["*"] = todos veem.
+            { id: "ar-condicionado", titulo: "Ar Condicionados", desc: "Ligar, desligar e temperatura", href: "/ar-condicionado", slugs: ["*"], icone: IconAirConditioning },
             // 06/11/2026: Avisos veio da Comunicação (módulo extinto em 03/11/2026).
             { id: "avisos", titulo: "Avisos", desc: "Comunicados da equipe", href: "/avisos", slugs: ["avisos"], icone: IconBell, selo: "avisos" },
         ],
