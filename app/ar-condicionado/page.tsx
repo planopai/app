@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Ar Condicionados (/ar-condicionado) — mapa da planta do Memorial, estilo futurista.
- * Cada ar é clicável: toca para ligar/desligar; quando ligado, ajusta a temperatura ali mesmo.
- * Ar 02 ainda não existe: aparece desenhado como "Em breve".
+ * Ar Condicionados (/ar-condicionado) — mini-mapa do Memorial + lista de ares (modelo bom no celular).
+ * O mapinha no topo orienta a posição; a lista liga/desliga e ajusta a temperatura.
+ * Ar 02 ainda não existe: aparece como "Em breve".
  *
  * O app não fala com os controles: chama o ar.php (api.planoassistencialintegrado.com.br/ar.php),
  * que loga na nuvem da Positivo e manda o infravermelho. O status é o ÚLTIMO comando enviado por aqui
@@ -19,14 +19,14 @@ const MAX_T = 30;
 
 type Ar = { nome: string; ligado: boolean | null; temp: number | null };
 
-/** Posição de cada ar na planta. */
-const POS: Record<string, React.CSSProperties> = {
-    "Ar 04": { top: 66, left: 16 },
-    "Ar 03": { top: 244, left: 16 },
-    "Ar 01": { top: 66, right: 16 },
-    "Ar 02": { top: 244, right: 16 },
+/** Posição de cada ar no mini-mapa (cantos do Memorial). */
+const CANTO: Record<string, React.CSSProperties> = {
+    "Ar 04": { top: 14, left: 16 },
+    "Ar 01": { top: 14, right: 16 },
+    "Ar 03": { bottom: 14, left: 16 },
+    "Ar 02": { bottom: 14, right: 16 },
 };
-const ORDEM = ["Ar 04", "Ar 03", "Ar 01", "Ar 02"];
+const ORDEM = ["Ar 04", "Ar 01", "Ar 03", "Ar 02"];
 
 async function chamar(params: Record<string, string>): Promise<any> {
     const q = new URLSearchParams(params).toString();
@@ -76,7 +76,6 @@ export default function Page() {
     }
 
     const porNome = (n: string) => ares.find((a) => a.nome === n);
-    const existe = (n: string) => !!porNome(n);
 
     function toggle(a: Ar) {
         if (a.ligado) enviar(a.nome, { acao: "desligar" });
@@ -90,12 +89,13 @@ export default function Page() {
     }
 
     return (
-        <div className="mx-auto w-full max-w-[760px] px-4 py-6">
+        <div className="mx-auto w-full max-w-[560px] px-4 py-6">
+            {/* Cabeçalho */}
             <div className="mb-4 flex items-center gap-3">
                 <span className="inline-block size-[10px] rounded-full bg-[#2fe3c6] shadow-[0_0_8px_#2fe3c6]" />
                 <div className="min-w-0">
                     <h1 className="text-[20px] font-extrabold leading-tight text-[#313C55] dark:text-white">Ar Condicionados</h1>
-                    <p className="text-[13px] text-[#6B7482] dark:text-white/60">Planta do Memorial — toque num ar para ligar ou desligar.</p>
+                    <p className="text-[13px] text-[#6B7482] dark:text-white/60">Toque num ar para ligar ou desligar.</p>
                 </div>
                 <button
                     onClick={carregar}
@@ -108,108 +108,119 @@ export default function Page() {
             </div>
 
             {erro && (
-                <div className="mb-4 rounded-xl border border-[#F1B5AE] bg-[#FDECEA] px-4 py-3 text-[14px] text-[#B42318]">
-                    {erro}
-                </div>
+                <div className="mb-4 rounded-xl border border-[#F1B5AE] bg-[#FDECEA] px-4 py-3 text-[14px] text-[#B42318]">{erro}</div>
             )}
 
-            {/* Legenda */}
-            <div className="mb-3 flex flex-wrap gap-4 px-1 text-[12px] text-[#7d93b8]">
-                <span className="flex items-center gap-1.5"><span className="inline-block size-2 rounded-full bg-[#2fe3a0]" /> ligado</span>
-                <span className="flex items-center gap-1.5"><span className="inline-block size-2 rounded-full bg-[#44557a]" /> desligado</span>
-                <span className="flex items-center gap-1.5"><span className="inline-block size-2 rounded-full border border-dashed border-[#6b7fa6]" /> em breve</span>
-            </div>
-
-            {/* Planta */}
+            {/* Painel escuro: mini-mapa + lista */}
             <div
-                className="relative h-[460px] rounded-2xl border-[1.5px] border-[#27e0d6]"
-                style={{
-                    background:
-                        "repeating-linear-gradient(0deg,transparent,transparent 33px,#10203a 33px,#10203a 34px),repeating-linear-gradient(90deg,transparent,transparent 33px,#10203a 33px,#10203a 34px),#0c1a30",
-                    boxShadow: "0 0 22px rgba(39,224,214,.12) inset",
-                }}
+                className="rounded-2xl border-[1.5px] border-[#27e0d6] p-3"
+                style={{ background: "#0c1a30", boxShadow: "0 0 18px rgba(39,224,214,.12) inset" }}
             >
-                {/* Entrada principal */}
-                <div className="absolute left-1/2 top-[-9px] h-4 w-[150px] -translate-x-1/2 rounded bg-[#0b1220] border-[1.5px] border-[#27e0d6]" />
-                <div className="absolute left-1/2 top-3 -translate-x-1/2 text-[10px] uppercase tracking-[.14em] text-[#8fb4c9]">Entrada Principal</div>
+                {/* Legenda */}
+                <div className="mb-2 flex flex-wrap gap-4 px-1 text-[12px] text-[#7d93b8]">
+                    <span className="flex items-center gap-1.5"><span className="inline-block size-2 rounded-full bg-[#2fe3a0]" /> ligado</span>
+                    <span className="flex items-center gap-1.5"><span className="inline-block size-2 rounded-full bg-[#44557a]" /> desligado</span>
+                    <span className="flex items-center gap-1.5"><span className="inline-block size-2 rounded-full border border-dashed border-[#6b7fa6]" /> em breve</span>
+                </div>
 
-                {/* Portas laterais */}
-                <div className="absolute left-[-8px] bottom-[80px] h-[60px] w-4 rounded bg-[#0b1220] border-[1.5px] border-[#27e0d6]" />
-                <div className="absolute right-[-8px] bottom-[80px] h-[60px] w-4 rounded bg-[#0b1220] border-[1.5px] border-[#27e0d6]" />
+                {/* Mini-mapa */}
+                <div
+                    className="relative mb-3 h-[132px] rounded-xl border-[1.5px] border-[#27e0d6]"
+                    style={{
+                        background:
+                            "repeating-linear-gradient(0deg,transparent,transparent 26px,#10203a 26px,#10203a 27px),repeating-linear-gradient(90deg,transparent,transparent 26px,#10203a 26px,#10203a 27px),#0c1a30",
+                    }}
+                >
+                    <div className="absolute left-1/2 top-1.5 -translate-x-1/2 text-[9px] uppercase tracking-[.14em] text-[#8fb4c9]">Entrada</div>
+                    <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-[8px] uppercase tracking-[.1em] text-[#5a7089]">Memorial</div>
+                    <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[8px] uppercase tracking-[.1em] text-[#5a7089]">Salas 03 · 02 · 01</div>
+                    {ORDEM.map((nome) => {
+                        const a = porNome(nome);
+                        const soon = !a;
+                        const on = !!a?.ligado;
+                        const cor = soon ? "#6b7fa6" : on ? "#2fe3a0" : "#44557a";
+                        const num = nome.replace(/\D/g, "");
+                        return (
+                            <div key={nome} className="absolute flex flex-col items-center" style={CANTO[nome]}>
+                                <span
+                                    className="size-[18px] rounded-full"
+                                    style={{ background: soon ? "transparent" : on ? "#0f2e2a" : "#0e2039", border: `2px ${soon ? "dashed" : "solid"} ${cor}`, boxShadow: on ? `0 0 8px ${cor}` : "none" }}
+                                />
+                                <span className="mt-0.5 text-[9px] font-bold" style={{ color: cor }}>{num}</span>
+                            </div>
+                        );
+                    })}
+                </div>
 
-                {/* Ares */}
+                {/* Lista */}
                 {carregando ? (
-                    <div className="absolute inset-0 flex items-center justify-center gap-2 text-[#8fb4c9]">
+                    <div className="flex items-center justify-center gap-2 py-8 text-[#8fb4c9]">
                         <IconLoader2 size={18} className="animate-spin" /> Carregando…
                     </div>
                 ) : (
-                    ORDEM.map((nome) => {
-                        const a = porNome(nome);
-                        const soon = !a; // Ar 02 ainda não existe
-                        const busy = ocupado === nome;
-                        const on = !!a?.ligado;
-                        const temp = a?.temp || 23;
-                        const borda = soon ? "1.5px dashed #6b7fa6" : on ? "1.5px solid #2fe3a0" : "1.5px solid #3a4e73";
-                        const fundo = on ? "#0f2e2a" : "#0e2039";
-                        const dot = soon ? "#6b7fa6" : on ? "#2fe3a0" : "#44557a";
-                        return (
-                            <div
-                                key={nome}
-                                className="absolute w-[148px] rounded-xl p-2.5"
-                                style={{ ...POS[nome], border: borda, background: fundo, boxShadow: on ? "0 0 16px rgba(47,227,160,.35)" : "none" }}
-                            >
-                                <button
-                                    onClick={() => a && toggle(a)}
-                                    disabled={soon || busy}
-                                    className="flex w-full items-center gap-2 text-left disabled:cursor-default"
-                                    title={soon ? "Ainda não instalado" : on ? "Desligar" : "Ligar"}
+                    <div className="space-y-2">
+                        {ORDEM.map((nome) => {
+                            const a = porNome(nome);
+                            const soon = !a;
+                            const busy = ocupado === nome;
+                            const on = !!a?.ligado;
+                            const temp = a?.temp || 23;
+                            const cor = soon ? "#6b7fa6" : on ? "#2fe3a0" : "#44557a";
+                            return (
+                                <div
+                                    key={nome}
+                                    className="rounded-xl p-3"
+                                    style={{ background: on ? "#0f2e2a" : "#0e2039", border: `1px solid ${on ? "#2fe3a0" : soon ? "#33415f" : "#2a3a57"}` }}
                                 >
-                                    <span
-                                        className="inline-block size-[10px] shrink-0 rounded-full"
-                                        style={{ background: dot, boxShadow: on ? `0 0 7px ${dot}` : "none" }}
-                                    />
-                                    <span className="text-[15px] font-extrabold text-[#e4edff]">{nome}</span>
-                                    {busy && <IconLoader2 size={14} className="ml-auto animate-spin text-[#8fb4c9]" />}
-                                </button>
-                                <div className="mt-1 pl-[18px] text-[11px] font-bold" style={{ color: soon ? "#8aa0c4" : on ? "#8ff5d2" : "#9db2d6" }}>
-                                    {soon ? "Em breve" : on ? "Ligado" : "Desligado"}
-                                </div>
+                                    <div className="flex items-center gap-2.5">
+                                        <span className="inline-block size-[11px] shrink-0 rounded-full" style={{ background: soon ? "transparent" : cor, border: soon ? `1.5px dashed ${cor}` : "none", boxShadow: on ? `0 0 7px ${cor}` : "none" }} />
+                                        <div className="min-w-0">
+                                            <div className="text-[15px] font-extrabold text-[#e4edff]">{nome}</div>
+                                            <div className="text-[11px] font-bold" style={{ color: soon ? "#8aa0c4" : on ? "#8ff5d2" : "#9db2d6" }}>
+                                                {soon ? "Em breve" : busy ? "enviando…" : on ? `Ligado${temp ? ` · ${temp}°C` : ""}` : "Desligado"}
+                                            </div>
+                                        </div>
 
-                                {/* Controle de temperatura (só quando ligado) */}
-                                {on && !soon && (
-                                    <div className="mt-2 flex items-center justify-between rounded-lg bg-[#0a2420] px-1.5 py-1">
-                                        <button
-                                            onClick={() => a && ajustarTemp(a, -1)}
-                                            disabled={busy || temp <= MIN_T}
-                                            className="flex size-7 items-center justify-center rounded-md bg-[#123c36] text-[#8ff5d2] disabled:opacity-40"
-                                            aria-label="Diminuir temperatura"
-                                        >
-                                            <IconMinus size={15} />
-                                        </button>
-                                        <span className="text-[14px] font-extrabold text-[#bff7e4]">{temp}°C</span>
-                                        <button
-                                            onClick={() => a && ajustarTemp(a, +1)}
-                                            disabled={busy || temp >= MAX_T}
-                                            className="flex size-7 items-center justify-center rounded-md bg-[#123c36] text-[#8ff5d2] disabled:opacity-40"
-                                            aria-label="Aumentar temperatura"
-                                        >
-                                            <IconPlus size={15} />
-                                        </button>
+                                        {/* Chave liga/desliga */}
+                                        {!soon && (
+                                            <button
+                                                onClick={() => a && toggle(a)}
+                                                disabled={busy}
+                                                role="switch"
+                                                aria-checked={on}
+                                                aria-label={on ? `Desligar ${nome}` : `Ligar ${nome}`}
+                                                className="ml-auto inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full p-[3px] transition disabled:opacity-50"
+                                                style={{ background: on ? "#2fe3a0" : "#334063", justifyContent: on ? "flex-end" : "flex-start" }}
+                                            >
+                                                {busy ? (
+                                                    <IconLoader2 size={18} className="animate-spin text-white" />
+                                                ) : (
+                                                    <span className="size-[20px] rounded-full" style={{ background: on ? "#06281f" : "#aab6d0" }} />
+                                                )}
+                                            </button>
+                                        )}
                                     </div>
-                                )}
-                            </div>
-                        );
-                    })
-                )}
 
-                {/* Salas */}
-                <div className="absolute bottom-4 left-[130px] right-[130px] flex gap-2.5">
-                    {["Sala 03", "Sala 02", "Sala 01"].map((s) => (
-                        <div key={s} className="flex-1 rounded-lg border border-[#2a4a6b] bg-[#0e2039] py-2 text-center text-[12px] font-bold text-[#9fc7da]">
-                            {s}
-                        </div>
-                    ))}
-                </div>
+                                    {/* Temperatura (só ligado) */}
+                                    {on && !soon && (
+                                        <div className="mt-2.5 flex items-center justify-between rounded-lg bg-[#0a2420] px-2 py-1.5">
+                                            <span className="text-[11px] font-bold text-[#6fae99]">Temperatura</span>
+                                            <div className="flex items-center gap-3">
+                                                <button onClick={() => a && ajustarTemp(a, -1)} disabled={busy || temp <= MIN_T} className="flex size-8 items-center justify-center rounded-md bg-[#123c36] text-[#8ff5d2] disabled:opacity-40" aria-label="Diminuir">
+                                                    <IconMinus size={16} />
+                                                </button>
+                                                <span className="min-w-[46px] text-center text-[16px] font-extrabold text-[#bff7e4]">{temp}°C</span>
+                                                <button onClick={() => a && ajustarTemp(a, +1)} disabled={busy || temp >= MAX_T} className="flex size-8 items-center justify-center rounded-md bg-[#123c36] text-[#8ff5d2] disabled:opacity-40" aria-label="Aumentar">
+                                                    <IconPlus size={16} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
         </div>
     );
