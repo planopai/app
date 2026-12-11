@@ -45,7 +45,8 @@ export default function VigiaServidor() {
     };
 
     const aoVoltar = () => void conferir();
-    const intervalo = setInterval(conferir, 20000);
+    // 11/12/2026 (lentidão): 20 s → 60 s. A troca de servidor é rara; voltar à aba também confere na hora.
+    const intervalo = setInterval(conferir, 60000);
     window.addEventListener("focus", aoVoltar);
     document.addEventListener("visibilitychange", aoVoltar);
     void conferir();

@@ -23,7 +23,10 @@ import { useEffect, useSyncExternalStore } from "react";
 import { aguardaAcaoDe, aguardandoRecolhimento, atendimentoDeveFicarNoQuadro, type RegistroRegra } from "@/components/atendimentos/regrasQuadro";
 
 const ENDPOINT = "https://api.planoassistencialintegrado.com.br";
-const INTERVALO_MS = 15_000; // igual à home antiga; só consulta com a aba visível e com rede
+// 11/12/2026 (lentidão): 15 s → 60 s. Cada rodada baixa as listas do Quadro, avisos, coroas e requisições; com várias
+// abas e aparelhos abertos, isso era a maior parte dos pedidos à HostGator. Só consulta com a aba visível e com rede,
+// e só UMA aba por navegador consulta: as outras usam o resultado dela (CHAVE_COMPARTILHADA, abaixo).
+const INTERVALO_MS = 60_000;
 const ESTOQUE_INTERVALO_MS = 5 * 60_000;
 let estoqueConsultadoEm = 0;
 const PROPOSTAS_INTERVALO_MS = 60_000; // ambiente de vendas (19/11/2026)
@@ -149,10 +152,39 @@ function aplicarCacheUmaVez() {
 
 type SaldoContador = { produto_id: number; quantidade: number | string; minimo?: number | string; maximo?: number | string };
 
-async function atualizar() {
+// 11/12/2026: números compartilhados entre as abas do mesmo navegador (localStorage). Se outra aba consultou há
+// menos de um intervalo, esta aba só mostra o resultado dela e não pede nada ao servidor.
+const CHAVE_COMPARTILHADA = "pai_contadores_compart_v1";
+type Compartilhado = { em: number; uid: string | null; dados: Partial<Contadores> };
+
+function lerCompartilhado(): Compartilhado | null {
+    try {
+        if (typeof window === "undefined") return null;
+        const bruto = window.localStorage.getItem(CHAVE_COMPARTILHADA);
+        const c = bruto ? (JSON.parse(bruto) as Compartilhado) : null;
+        return c && typeof c.em === "number" && c.uid === uidDoCookie() ? c : null;
+    } catch {
+        return null;
+    }
+}
+
+function gravarCompartilhado() {
+    try {
+        if (typeof window !== "undefined") window.localStorage.setItem(CHAVE_COMPARTILHADA, JSON.stringify({ em: Date.now(), uid: uidDoCookie(), dados: estado }));
+    } catch {
+        /* sem armazenamento: cada aba consulta sozinha, como antes */
+    }
+}
+
+async function atualizar(forcar = false) {
     if (emAndamento) return;
     if (typeof document !== "undefined" && document.hidden) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    const outra = lerCompartilhado();
+    if (!forcar && outra && Date.now() - outra.em < INTERVALO_MS - 3_000) {
+        publicar(outra.dados); // outra aba (ou esta mesma) consultou há pouco: usa o resultado, sem pedir ao servidor
+        return;
+    }
     emAndamento = true;
     ctl?.abort();
     ctl = new AbortController();
@@ -293,6 +325,7 @@ async function atualizar() {
         gravarCache();
     } finally {
         emAndamento = false;
+        gravarCompartilhado();
     }
 }
 
@@ -333,12 +366,20 @@ export function useContadores(perms: unknown, has: (slug: string) => boolean): C
             timer = window.setInterval(() => void atualizar(), INTERVALO_MS);
         }
         const aoFocar = () => void atualizar();
+        // outra aba consultou: mostra os números dela na hora
+        const aoMudarOutraAba = (e: StorageEvent) => {
+            if (e.key !== CHAVE_COMPARTILHADA) return;
+            const c = lerCompartilhado();
+            if (c) publicar(c.dados);
+        };
         window.addEventListener("focus", aoFocar);
         window.addEventListener("online", aoFocar);
+        window.addEventListener("storage", aoMudarOutraAba);
         document.addEventListener("visibilitychange", aoFocar);
         return () => {
             window.removeEventListener("focus", aoFocar);
             window.removeEventListener("online", aoFocar);
+            window.removeEventListener("storage", aoMudarOutraAba);
             document.removeEventListener("visibilitychange", aoFocar);
             if (ouvintes.size === 0 && timer !== undefined) {
                 window.clearInterval(timer);

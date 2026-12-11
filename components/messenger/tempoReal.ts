@@ -65,11 +65,18 @@ function definirSeguranca(ativo: boolean) {
     }
 }
 
+function intervaloConsulta(): number {
+    if (document.visibilityState !== "visible") return 60000;
+    return location.pathname.startsWith("/messenger") ? 5000 : 15000;
+}
+
 function agendarConsulta(ms: number) {
     if (timerConsulta) clearTimeout(timerConsulta);
     timerConsulta = setTimeout(async () => {
         await sincronizar();
-        if (seguranca) agendarConsulta(document.visibilityState === "visible" ? 5000 : 30000);
+        // 11/12/2026 (lentidão): 5 s só com o Messenger aberto na tela; nas outras telas 15 s (o número do menu
+        // atualiza um pouco depois); com o app em segundo plano, 60 s (era 30 s).
+        if (seguranca) agendarConsulta(intervaloConsulta());
     }, ms);
 }
 
