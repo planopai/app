@@ -2749,9 +2749,10 @@ export default function QuadroAtendimentoPage() {
         void load();
 
         // Desempenho (19/11/2026): a cada 15 s (era 8 s), só com a tela visível.
+        // 14/12/2026: a cada 30 s (era 15 s). Quadro é para acompanhar à distância; corta metade das consultas.
         const id = window.setInterval(() => {
             if (!document.hidden) void load();
-        }, 15000);
+        }, 30000);
 
         const refreshWhenActive = () => {
             if (!document.hidden) void load();
@@ -2835,7 +2836,7 @@ export default function QuadroAtendimentoPage() {
             if (!document.hidden) {
                 void loadCoroas();
             }
-        }, 30_000);
+        }, 60_000); // 14/12/2026: coroas a cada 60 s (era 30 s)
 
         const onVisibility = () => {
             if (!document.hidden) {
@@ -3153,8 +3154,13 @@ export default function QuadroAtendimentoPage() {
         }))
         .filter((x): x is { id: string; trackingId: string } => !!x.id);
 
+    // 14/12/2026: a etapa atual entra na assinatura. Quando alguém avança uma etapa, a assinatura muda e o
+    // histórico é buscado na hora; por isso a busca automática passou de 30 s para 5 min (só conferência).
+    const etapaPorTracking = new Map(
+        ativosOrdenados.map((r) => [getRegistroTrackingId(r), String((r as any)?.status ?? "")] as const),
+    );
     const statusTrackingSignature = statusTrackingTargets
-        .map((x) => `${x.id}:${x.trackingId}`)
+        .map((x) => `${x.id}:${x.trackingId}:${etapaPorTracking.get(x.trackingId) ?? ""}`)
         .sort()
         .join("|");
 
@@ -3248,7 +3254,7 @@ export default function QuadroAtendimentoPage() {
 
         const id = window.setInterval(() => {
             if (!document.hidden) void loadStatusLogs();
-        }, 30000);
+        }, 300000); // 14/12/2026: conferência a cada 5 min (era 30 s); mudanças de etapa já disparam a busca na hora
 
         const refreshWhenActive = () => {
             if (!document.hidden) void loadStatusLogs();
