@@ -684,7 +684,9 @@ function HistoricoMango({ conversaId, resumo, onFechar }: { conversaId: number; 
 }
 
 /* ---------------- atendimentos anteriores do mesmo cliente (15/12/2026) ---------------- */
-type AtendAnterior = { id: number; responsavel: { id: number; nome: string } | null; aberto_em: string; encerrado_em: string | null; encerrado_por: string | null; mensagens: number; avaliacao?: number | null };
+type OutraAberta = { conversa_id: number; canal: string; status: string; responsavel: string | null };
+const NOME_CANAL: Record<string, string> = { whatsapp: "WhatsApp", site: "chat do site", facebook: "Facebook", instagram: "Instagram", app: "Aplicativo" };
+type AtendAnterior = { canal?: string | null; id: number; responsavel: { id: number; nome: string } | null; aberto_em: string; encerrado_em: string | null; encerrado_por: string | null; mensagens: number; avaliacao?: number | null };
 type DetalheAnterior = { mensagens: Mensagem[]; transferencias: { de: string | null; para: string | null; observacao: string | null; em: string }[] };
 const dataCurta = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
@@ -724,7 +726,7 @@ function AtendimentosAnteriores({ conversa, lista, eu, onFechar }: { conversa: T
                                 <button type="button" onClick={() => setAbertos((x) => ({ ...x, [a.id]: !x[a.id] }))} aria-expanded={aberto} className="flex min-h-[56px] w-full items-center gap-3 px-4 py-2.5 text-left">
                                     <span className="min-w-0 flex-1">
                                         <span className="block text-[15px] font-extrabold">{dataCurta(a.aberto_em)} → {dataCurta(a.encerrado_em)}{a.avaliacao ? <b className="ml-1.5 text-[#8A6A00] dark:text-[#F7E39A]">★ {a.avaliacao}</b> : null}</span>
-                                        <span className="block text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">{[a.responsavel?.nome ? `atendido por ${a.responsavel.nome}` : "", a.encerrado_por && a.encerrado_por !== a.responsavel?.nome ? `encerrado por ${a.encerrado_por}` : "", `${a.mensagens} mensagem(ns)`].filter(Boolean).join(" · ")}</span>
+                                        <span className="block text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">{[a.canal && a.canal !== conversa.canal ? `pelo ${NOME_CANAL[a.canal] || a.canal}` : "", a.responsavel?.nome ? `atendido por ${a.responsavel.nome}` : "", a.encerrado_por && a.encerrado_por !== a.responsavel?.nome ? `encerrado por ${a.encerrado_por}` : "", `${a.mensagens} mensagem(ns)`].filter(Boolean).join(" · ")}</span>
                                     </span>
                                     <Icone nome={aberto ? "recolher" : "expandir"} className="h-4 w-4 flex-none" />
                                 </button>
@@ -1278,14 +1280,16 @@ export default function JanelaConversa(props: {
     // 15/12/2026: atendimentos anteriores deste cliente (carrega uma vez ao abrir a conversa; não fica consultando)
     const [anteriores, setAnteriores] = useState<AtendAnterior[]>([]);
     const [verAnteriores, setVerAnteriores] = useState(false);
+    const [outrasAbertas, setOutrasAbertas] = useState<OutraAberta[]>([]); // mesma pessoa com conversa aberta em outro canal
     useEffect(() => {
         setAnteriores([]);
+        setOutrasAbertas([]);
         setVerAnteriores(false);
         if (props.conversa.tipo !== "externo") return;
         let vivo = true;
         const atual = props.conversa.atendimento_id;
-        msgGet<{ atendimentos: AtendAnterior[] }>("historico_clientes", { conversa_id: props.conversa.id, limite: 30 }, false)
-            .then((r) => { if (vivo) setAnteriores((r.atendimentos || []).filter((a) => a.id !== atual)); })
+        msgGet<{ atendimentos: AtendAnterior[]; outras_abertas?: OutraAberta[] | null }>("historico_clientes", { conversa_id: props.conversa.id, limite: 30 }, false)
+            .then((r) => { if (vivo) { setAnteriores((r.atendimentos || []).filter((a) => a.id !== atual)); setOutrasAbertas(r.outras_abertas || []); } })
             .catch(() => { });
         return () => { vivo = false; };
     }, [props.conversa.id, props.conversa.atendimento_id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1547,6 +1551,21 @@ export default function JanelaConversa(props: {
     const fixadas = props.fixadas || [];
     const idsFixadas = fixadas.map((x) => x.id);
     const responder = props.onResponder ? (m: Mensagem) => { props.onResponder!(m); setTimeout(() => campo.current?.focus(), 50); } : undefined;
+    // 15/12/2026: a mesma pessoa (mesmo telefone, com ou sem o 9) também tem conversa aberta em outro canal
+    if (!props.temMais) {
+        outrasAbertas.forEach((o) => {
+            itens.push(
+                <button key={`outra${o.conversa_id}`} type="button" onClick={() => window.dispatchEvent(new CustomEvent("pai:messenger-abrir", { detail: { conversa_id: o.conversa_id } }))}
+                    className="my-1 flex min-h-[48px] items-center gap-3 self-center rounded-2xl border border-[#E0A800] bg-[#FFF7DB] px-4 py-2 text-left text-[14px] hover:bg-[#FFF0BF] dark:border-[#F2CB3F]/50 dark:bg-[#F2CB3F]/15 dark:hover:bg-[#F2CB3F]/25">
+                    <Icone nome="user" className="h-5 w-5 flex-none text-[#8A6A00] dark:text-[#F7E39A]" />
+                    <span className="min-w-0">
+                        <span className="block font-extrabold">Este cliente também tem uma conversa aberta pelo {NOME_CANAL[o.canal] || o.canal}</span>
+                        <span className="block text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">{o.status === "em_atendimento" ? `Em atendimento${o.responsavel ? ` com ${o.responsavel}` : ""}` : "Na fila"} · toque para abrir</span>
+                    </span>
+                </button>,
+            );
+        });
+    }
     // 15/12/2026: no começo da conversa, o aviso de que o cliente já foi atendido antes, com o botão para ler (só leitura)
     if (!props.temMais && anteriores.length) {
         const ult = anteriores[0];
