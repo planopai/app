@@ -1,7 +1,7 @@
 /**
  * O sistema trocou de servidor desde o login? (09/12/2026)
  * Chamado a cada 20 s pelo VigiaServidor. Se o servidor do login (cookie pai_servidor) for diferente do
- * servidor ativo, responde mudou=true e o aparelho leva a pessoa ao login.
+ * servidor ativo, responde mudou=true e atualiza o cookie (15/12/2026: sem logout; a sessão é recriada pelo login assinado).
  * Logins feitos antes desta versão (sem o cookie) só passam a ser acompanhados: ninguém é deslogado por isso.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -19,7 +19,8 @@ export async function GET(req: NextRequest) {
     const res = NextResponse.json({ ok: true, mudou, atual });
     res.headers.set("Cache-Control", "no-store");
 
-    if (logado && atual && !doLogin) {
+    // 15/12/2026: também atualiza quando o servidor mudou (a sessão é recriada pelo login assinado; ninguém sai)
+    if (logado && atual && doLogin !== atual) {
         res.cookies.set(COOKIE_SERVIDOR, atual, {
             httpOnly: true,
             sameSite: "lax",
