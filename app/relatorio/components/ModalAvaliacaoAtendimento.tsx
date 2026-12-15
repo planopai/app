@@ -14,6 +14,7 @@ import {
     salvarAvaliacao,
     TipoAvaliacao,
 } from "./Api";
+import SemContatoPos from "./SemContatoPos"; // 15/12/2026: tentativa de contato sem sucesso no pós
 
 type Pergunta = {
     numero: number;
@@ -797,6 +798,8 @@ export default function ModalAvaliacaoAtendimento({
                             {erro}
                         </div>
                     ) : null}
+
+                    {tipo === "pos_atendimento" && !loading && dados && !concluida ? <SemContatoPos atendimentoId={atendimentoId} /> : null}
 
                     {loading ? (
                         <div className="py-10 text-center text-sm text-slate-500 dark:text-[#AEB9CF]">

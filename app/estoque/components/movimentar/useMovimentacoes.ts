@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiGet, apiPost } from "../api";
 import { clampInt, maskBRLInput, parseBRLToNumber } from "../formato";
 import { brl } from "../produtos/useAbaProdutos";
-import { useBuscaLista, type OpcaoBusca } from "../ui/BuscaLista";
+import { normalizar, useBuscaLista, type OpcaoBusca } from "../ui/BuscaLista";
+import type { LinhaEtiqueta } from "../../../etiquetas/JanelaImprimir";
 import type { ConfeccaoPreviewResp, HistoricoResp, HistoricoRow, ID, Produto } from "../tipos";
 import type { EstoqueDados } from "../useEstoqueDados";
 import { notaProblemas, notaVazia, pagVazio, salvarNota, type NotaEnt, type PagEnt } from "../../../contas-pagar/components/entrada";
@@ -70,6 +71,33 @@ export function useMovimentacoes(n: EstoqueDados, avisar: (t: string) => void, m
     const [frete, setFrete] = useState("");
     const [obs, setObs] = useState("");
     const [fila, setFila] = useState<Record<"transf" | "entrada", ItemFila[]>>({ transf: [], entrada: [] });
+
+    // Etiquetas de depósito (15/12/2026): ao concluir a entrada abre a impressão, uma etiqueta por unidade.
+    const [etq, setEtq] = useState<{ sub: string; linhas: LinhaEtiqueta[] } | null>(null);
+    const linhasEtiqueta = (itens: Array<{ id: ID | null; n: string; cb: string; q: number }>): LinhaEtiqueta[] => {
+        const mapa = new Map<string, LinhaEtiqueta>();
+        for (const i of itens) {
+            const k = i.id != null ? `p${i.id}` : `n${i.n}`;
+            const v = i.id != null ? Number(prodById.get(i.id)?.valor) : NaN;
+            const at = mapa.get(k);
+            if (at) at.qtd += i.q;
+            else mapa.set(k, { k, nome: i.n, codigo: String(i.cb || "").trim(), valor: Number.isFinite(v) && v > 0 ? v : null, qtd: i.q });
+        }
+        return [...mapa.values()];
+    };
+    /** Reimpressão de uma entrada já lançada: os itens vêm pelo nome do produto. */
+    const etqDaEntrada = (lancamento: string, itens: Array<{ produto: string; quantidade: number }>) => {
+        const porNome = new Map(n.produtos.map((p) => [normalizar(p.nome).trim(), p]));
+        setEtq({
+            sub: `${lancamento} · uma etiqueta por unidade`,
+            linhas: linhasEtiqueta(
+                itens.map((i) => {
+                    const p = porNome.get(normalizar(i.produto).trim());
+                    return { id: p ? p.id : null, n: p ? p.nome : i.produto, cb: p ? String(p.codigo_barras || "") : "", q: Math.max(0, Math.round(Number(i.quantidade) || 0)) };
+                }),
+            ),
+        });
+    };
 
     const saldo = (pid: ID, dep: ID | null) => (dep ? clampInt(saldosMap.get(`${pid}::${dep}`)?.quantidade ?? 0) : 0);
     const custoMedio = (pid: ID) => {
@@ -345,6 +373,7 @@ export function useMovimentacoes(n: EstoqueDados, avisar: (t: string) => void, m
                     itens: fila.entrada.map((i) => ({ codigo_barras: i.cb, quantidade: i.q, custo_unitario: i.cu })),
                 });
                 if (!r.ok) throw new Error(r.msg || "Falha na entrada.");
+                const linhasEtq = linhasEtiqueta(fila.entrada.map((i) => ({ id: i.id, n: i.n, cb: i.cb, q: i.q })));
                 setFila((f) => ({ ...f, entrada: [] }));
                 setFrete("");
                 if (r.codigo) {
@@ -360,6 +389,7 @@ export function useMovimentacoes(n: EstoqueDados, avisar: (t: string) => void, m
                 } else {
                     avisar("Entrada registrada.");
                 }
+                setEtq({ sub: `${r.codigo || "Entrada"} · uma etiqueta por unidade`, linhas: linhasEtq });
             } else {
                 const r = await apiPost<{ ok: boolean; msg?: string; confeccao_id?: number }>({
                     action: "confeccao",
@@ -455,6 +485,10 @@ export function useMovimentacoes(n: EstoqueDados, avisar: (t: string) => void, m
         setPag,
         recargaEntradas,
         avisar,
+        // etiquetas de depósito (15/12/2026)
+        etq,
+        fecharEtq: () => setEtq(null),
+        etqDaEntrada,
         limparMov: limpar,
         concluirLbl: `Concluir ${ROTULO[op]}`,
         pedirConcluir,

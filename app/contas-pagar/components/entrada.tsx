@@ -657,11 +657,26 @@ const dataHora = (s: string | null) => (s ? new Date(s.replace(' ', 'T')).toLoca
  * Lista das entradas (desde 24/11/2026) com a situação. `so="pendente"` mostra só as pendentes (quadro do Contas a Pagar)
  * e some quando não há nenhuma. `recarga` muda quando uma entrada nova é lançada.
  */
-export function ListaEntradas({ avisar, onMudou, so, recarga = 0, titulo }: { avisar: (m: string) => void; onMudou?: () => void; so?: 'pendente'; recarga?: number; titulo?: string }) {
+// 15/12/2026: onEtiquetas (só na Entrada de Mercadoria) mostra o botão "Etiquetas" para reimprimir as etiquetas de depósito.
+export function ListaEntradas({ avisar, onMudou, so, recarga = 0, titulo, onEtiquetas }: { avisar: (m: string) => void; onMudou?: () => void; so?: 'pendente'; recarga?: number; titulo?: string; onEtiquetas?: (lancamento: string, itens: { produto: string; quantidade: number }[]) => void }) {
     const [lista, setLista] = useState<ItemLista[] | null>(null);
     const [filtro, setFiltro] = useState<'todas' | 'pendente' | 'aprovada'>(so ?? 'todas');
     const [aberta, setAberta] = useState<string | null>(null);
     const [pode, setPode] = useState(false);
+    const [buscandoEtq, setBuscandoEtq] = useState<string | null>(null);
+    const etiquetas = async (lancamento: string) => {
+        if (!onEtiquetas) return;
+        setBuscandoEtq(lancamento);
+        try {
+            const j = await api(URL_ENT, 'entrada', undefined, `&lancamento=${encodeURIComponent(lancamento)}`);
+            onEtiquetas(lancamento, ((j.dados as Detalhe).itens || []).map((i) => ({ produto: i.produto, quantidade: Number(i.quantidade) || 0 })));
+        } catch (e: any) {
+            const m = mensagemErro(e, 'Não foi possível abrir a entrada.');
+            if (m) avisar(m);
+        } finally {
+            setBuscandoEtq(null);
+        }
+    };
     const carregar = useCallback(async () => {
         try {
             const j = await api(URL_ENT, 'lista', undefined, so ? `&situacao=${so}` : '');
@@ -717,6 +732,11 @@ export function ListaEntradas({ avisar, onMudou, so, recarga = 0, titulo }: { av
                     </div>
                     <span className={`${SELO} ${x.situacao === 'pendente' ? S_AVISO : S_OK}`}>{x.situacao === 'pendente' ? (x.sem_nota ? 'Pendente · sem nota' : 'Pendente') : 'Aprovada'}</span>
                     <b className="tabular-nums">{brl(x.total)}</b>
+                    {onEtiquetas ? (
+                        <button type="button" className={BTN_PEQ} onClick={() => void etiquetas(x.lancamento)} disabled={buscandoEtq === x.lancamento}>
+                            {buscandoEtq === x.lancamento ? 'Abrindo…' : 'Etiquetas'}
+                        </button>
+                    ) : null}
                     <button type="button" className={BTN_PEQ} onClick={() => setAberta(x.lancamento)}>
                         {x.situacao === 'pendente' && pode ? 'Aprovar' : 'Abrir'}
                     </button>

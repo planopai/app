@@ -14,6 +14,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconAlertTriangle, IconCheck, IconChevronLeft, IconChevronRight, IconRefresh, IconStars, IconX } from '@tabler/icons-react';
 import { BOTAO_PAGINA, BOTAO_PAGINA_PRI, BOTAO_PAGINA_SEC, ROTULO_SECAO, TopoPagina } from '@/components/shell/ModuloHub';
+import Avaliacao2027 from './components/Avaliacao2027'; // 15/12/2026: avaliação 2027 (dezembro/2026 em teste)
 
 type ParteK = 'familias' | 'gestor' | 'pontualidade' | 'comercial' | 'registro';
 type Parte = { valor: number | null; sugerida: number | null; ajustada: boolean; motivo: string | null; base: string };
@@ -222,6 +223,7 @@ export default function AvaliacaoPage() {
     const [form, setForm] = useState<Form | null>(null);
     const [salvando, setSalvando] = useState(false);
     const [erroForm, setErroForm] = useState<string | null>(null);
+    const [ver2027, setVer2027] = useState(true); // 15/12/2026: em dezembro/2026 dá para ver as duas avaliações
 
     const tratarErro = (e: any, padrao: string, set: (m: string) => void) => {
         if (e instanceof SessaoExpirada) {
@@ -352,6 +354,11 @@ export default function AvaliacaoPage() {
         }
     };
 
+    // 15/12/2026: a partir de dezembro/2026 vale a avaliação 2027 (dezembro é o teste: a antiga ainda paga o prêmio de janeiro)
+    if (comp >= '2027-01' || (comp === '2026-12' && ver2027)) {
+        return <Avaliacao2027 comp={comp} setComp={setComp} alternar={comp === '2026-12' ? () => setVer2027(false) : undefined} />;
+    }
+
     const avaliados = linhas.filter((l) => l.avaliado).length;
     const notaCor = (v: number | null) => (v === null ? '' : pesos && v < pesos.nota_minima ? 'text-[#B42318] dark:text-[#FF9C92]' : '');
 
@@ -359,7 +366,17 @@ export default function AvaliacaoPage() {
         <div className="min-h-[100dvh] bg-[#F6F8FB] pb-[calc(6rem+env(safe-area-inset-bottom))] text-[#313C55] [contain:inline-size] dark:bg-[#161C2A] dark:text-white lg:pb-12">
             <div className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 lg:px-10 lg:py-8">
                 <div className="mb-5">
-                    <TopoPagina Icone={IconStars} titulo="Avaliação dos agentes" />
+                    <TopoPagina
+                        Icone={IconStars}
+                        titulo="Avaliação dos agentes"
+                        acoes={
+                            comp === '2026-12' ? (
+                                <button type="button" className={BTN_SEC} onClick={() => setVer2027(true)}>
+                                    Ver a avaliação 2027 (teste)
+                                </button>
+                            ) : undefined
+                        }
+                    />
                 </div>
 
                 <Mes comp={comp} setComp={setComp} onAtualizar={() => void carregar(comp)}>

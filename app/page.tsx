@@ -25,6 +25,7 @@ import { caminhoDaTela } from "@/components/shell/menuOrganizado"; // 17/11/2026
 import { formatarSelo, useContadores } from "@/components/shell/useContadores";
 import { BlocoTela, CartaoInfo, GRADE_BLOCOS, GRADE_CARTOES, ROTULO_SECAO, TOM_DO_MODULO } from "@/components/shell/ModuloHub";
 import { IconChevronDown } from "@tabler/icons-react"; // 19/11/2026: módulos expansíveis no computador
+import CartaoMeusIndicadores from "./meus-indicadores/CartaoInicio"; // 15/12/2026: cartão Meus indicadores
 
 /**
  * Tela inicial (rota "/"): junta o visual aprovado da repaginada com o que a home anterior já tinha.
@@ -318,6 +319,8 @@ export default function HomePage() {
                                 ))}
                             </section>
                         ) : null}
+                        {/* 15/12/2026: cartão Meus indicadores (só para quem é avaliado ou tem pendência) */}
+                        <CartaoMeusIndicadores />
                         {/* ACESSO RÁPIDO (06/11/2026: blocos no padrão das páginas, na cor do módulo de cada tela) */}
                         <h2 className={`mb-3 mt-7 lg:mb-4 lg:mt-8 ${ROTULO_SECAO}`}>{usaFavoritos ? "Favoritos" : "Acesso rápido"}</h2>
                         <div className={GRADE_BLOCOS}>

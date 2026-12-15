@@ -75,6 +75,7 @@ import { IconGasStation } from "@tabler/icons-react"; // 01/12/2026: Abastecimen
 import { IconCash } from "@tabler/icons-react"; // 12/11/2026: Contas a receber
 import { IconReportMoney, IconChartLine, IconTargetArrow } from "@tabler/icons-react"; // 17/11/2026: DRE, Fluxo de Caixa e Provisão
 import { IconPackageImport } from "@tabler/icons-react"; // 25/11/2026: Entrada de Mercadoria
+import { IconBarcode } from "@tabler/icons-react"; // 15/12/2026: Etiquetas
 import { IconAirConditioning } from "@tabler/icons-react"; // 11/12/2026: Ar Condicionados das salas
 
 export type Icone = React.ElementType<any>;
@@ -170,6 +171,7 @@ export const MODULOS: Modulo[] = [
         itens: [
             { id: "estoque", titulo: "Estoque", desc: "Produtos, transferências e conferência", href: "/estoque", slugs: ["estoque", "geral"], icone: IconPackage, selo: "estoque", alternativas: [{ slug: "estoque", href: "/estoque" }, { slug: "geral", href: "/geral" }] },
             { id: "entrada-estoque", titulo: "Entrada de Mercadoria", desc: "Nota do fornecedor, itens e pagamento", href: "/entrada-estoque", slugs: ["entrada-estoque"], icone: IconPackageImport }, // 25/11/2026
+            { id: "etiquetas", titulo: "Etiquetas", desc: "Imprimir etiquetas de showroom, mostruário e depósito", href: "/etiquetas", slugs: ["etiquetas"], icone: IconBarcode }, // 15/12/2026
             { id: "consulta", titulo: "Consulta", desc: "Pesquisa rápida de itens", href: "/produtos", slugs: ["produtos"], icone: IconSearch },
             { id: "assistencia", titulo: "Assistência", desc: "Administração de materiais", href: "/assistencia", slugs: ["assistencia"], icone: IconBuildingStore },
             { id: "catalogo", titulo: "Catálogo", desc: "Itens e valores", href: "/catalogo", slugs: ["catalogo"], icone: IconBook },
@@ -278,6 +280,7 @@ export const MODULOS: Modulo[] = [
             { id: "telemetria", titulo: "Telemetria", desc: "Veículos e rotas", href: "/telemetria", slugs: ["telemetria"], icone: IconCar, secao: "Indicadores" },
             // 06/11/2026: veio da Comunicação.
             { id: "indicadores-financeiro", titulo: "Financeiro", desc: "Receita, resultado, saldo e alertas", href: "/indicadores-financeiro", slugs: ["indicadores-financeiro"], icone: IconChartBar, secao: "Indicadores", destino: { modulo: "indicadores" } }, // 17/11/2026
+            { id: "meus-indicadores", titulo: "Meus Indicadores", desc: "Minha nota, atendimentos, veículos e pendências", href: "/meus-indicadores", slugs: ["*"], icone: IconTargetArrow, secao: "Indicadores", destino: { modulo: "indicadores" } }, // 15/12/2026
             { id: "messenger-funil-gestao", titulo: "Gestão do funil", desc: "Origem dos leads, conversão e desempenho", href: "/messenger-funil-gestao", slugs: ["funil-resultados"], icone: IconChartFunnel, secao: "Indicadores" },
             { id: "historico-clientes", titulo: "Histórico de clientes", desc: "Atendimentos do WhatsApp encerrados", href: "/messenger-historico", slugs: ["messenger-historico"], icone: IconMessages, secao: "Históricos" },
             { id: "conhecimento", titulo: "Conhecimento IA", desc: "Base de conhecimento da Aurora", href: "/conhecimento", slugs: ["conhecimento"], icone: IconBrain, secao: "Aurora" },

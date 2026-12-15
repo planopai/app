@@ -7,6 +7,7 @@ import { Janela } from "../ui/Janela";
 import { BarcodeScannerModal } from "../ui/LeitorCodigo";
 import type { MovimentacoesV } from "./useMovimentacoes";
 import { ConferePagamento, ListaEntradas, NotaCampos, PagamentoCampos, useBaseEnt } from "../../../contas-pagar/components/entrada";
+import { JanelaImprimirDeposito } from "../../../etiquetas/JanelaImprimir";
 
 // Aba Movimentações: Transferência, Entrada e Confecção (mockup "Repaginada do app PAI").
 
@@ -575,8 +576,9 @@ export function AbaMovimentacoes({ v, m }: { v: MovimentacoesV; m: boolean }) {
                     </div>
                 </div>
                 {v.isC && <ConfeccoesRegistradas v={v} m />}
-                {v.isE && <ListaEntradas avisar={v.avisar} recarga={v.recargaEntradas} />}
+                {v.isE && <ListaEntradas avisar={v.avisar} recarga={v.recargaEntradas} onEtiquetas={v.etqDaEntrada} />}
                 {v.cmov && <JanelaConfirmar v={v} m />}
+                {v.etq && <JanelaImprimirDeposito m sub={v.etq.sub} linhas={v.etq.linhas} aoFechar={v.fecharEtq} />}
                 {leitor}
             </section>
         );
@@ -774,8 +776,9 @@ export function AbaMovimentacoes({ v, m }: { v: MovimentacoesV; m: boolean }) {
             </div>
 
             {v.isC && <ConfeccoesRegistradas v={v} m={false} />}
-            {v.isE && <ListaEntradas avisar={v.avisar} recarga={v.recargaEntradas} />}
+            {v.isE && <ListaEntradas avisar={v.avisar} recarga={v.recargaEntradas} onEtiquetas={v.etqDaEntrada} />}
             {v.cmov && <JanelaConfirmar v={v} m={false} />}
+            {v.etq && <JanelaImprimirDeposito m={false} sub={v.etq.sub} linhas={v.etq.linhas} aoFechar={v.fecharEtq} />}
             {leitor}
         </section>
     );
