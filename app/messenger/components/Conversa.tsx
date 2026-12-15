@@ -683,6 +683,77 @@ function HistoricoMango({ conversaId, resumo, onFechar }: { conversaId: number; 
     );
 }
 
+/* ---------------- atendimentos anteriores do mesmo cliente (15/12/2026) ---------------- */
+type AtendAnterior = { id: number; responsavel: { id: number; nome: string } | null; aberto_em: string; encerrado_em: string | null; encerrado_por: string | null; mensagens: number; avaliacao?: number | null };
+type DetalheAnterior = { mensagens: Mensagem[]; transferencias: { de: string | null; para: string | null; observacao: string | null; em: string }[] };
+const dataCurta = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
+
+/** Para quem pega o cliente depois saber o que já foi conversado (ex.: o cliente falou com a Anna e agora quem atende é a Karol). Só leitura. */
+function AtendimentosAnteriores({ conversa, lista, eu, onFechar }: { conversa: TConversa; lista: AtendAnterior[]; eu: number; onFechar: () => void }) {
+    const [abertos, setAbertos] = useState<Record<number, boolean>>(lista[0] ? { [lista[0].id]: true } : {});
+    const [detalhes, setDetalhes] = useState<Record<number, DetalheAnterior | "carregando" | string>>({});
+    const carregar = async (id: number) => {
+        const d0 = detalhes[id];
+        if (d0 === "carregando" || (d0 && typeof d0 === "object")) return; // já aberto ou carregando
+        setDetalhes((d) => ({ ...d, [id]: "carregando" }));
+        try {
+            const r = await msgGet<DetalheAnterior>("historico_mensagens", { atendimento_id: id }, false);
+            setDetalhes((d) => ({ ...d, [id]: r }));
+        } catch (e: any) {
+            setDetalhes((d) => ({ ...d, [id]: e?.message || "Não foi possível abrir este atendimento." }));
+        }
+    };
+    useEffect(() => { Object.keys(abertos).forEach((k) => abertos[+k] && carregar(+k)); }, [abertos]); // eslint-disable-line react-hooks/exhaustive-deps
+    return createPortal(
+        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/40 sm:items-center sm:p-6" onClick={onFechar}>
+            <div role="dialog" aria-modal="true" aria-label="Atendimentos anteriores deste cliente" onClick={(e) => e.stopPropagation()} className="flex max-h-[90dvh] w-full max-w-[680px] flex-col overflow-hidden rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] text-[#1F2638] shadow-2xl sm:rounded-3xl dark:bg-[#232B3F] dark:text-white">
+                <div className="flex items-start gap-3 border-b border-[#EEF0F3] bg-[#F4F8FC] px-5 py-4 dark:border-white/10 dark:bg-[#3D6A99]/15">
+                    <div className="min-w-0 flex-1">
+                        <div className="text-[12px] font-extrabold uppercase tracking-wider text-[#3D6A99] dark:text-[#A9BED6]">Atendimentos anteriores · só leitura</div>
+                        <div className="mt-1 text-[14.5px] font-bold">{conversa.titulo || "Cliente"} · {lista.length} atendimento(s)</div>
+                    </div>
+                    <button type="button" onClick={onFechar} className="flex h-10 w-10 flex-none items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10" aria-label="Fechar os atendimentos anteriores" title="Fechar"><Icone nome="x" /></button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto bg-[#EFEAE2] px-3 py-3 dark:bg-[#1C2334]">
+                    {lista.map((a) => {
+                        const aberto = !!abertos[a.id];
+                        const det = detalhes[a.id];
+                        return (
+                            <div key={a.id} className="mb-2 overflow-hidden rounded-2xl bg-white shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] dark:bg-[#232B3F]">
+                                <button type="button" onClick={() => setAbertos((x) => ({ ...x, [a.id]: !x[a.id] }))} aria-expanded={aberto} className="flex min-h-[56px] w-full items-center gap-3 px-4 py-2.5 text-left">
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block text-[15px] font-extrabold">{dataCurta(a.aberto_em)} → {dataCurta(a.encerrado_em)}{a.avaliacao ? <b className="ml-1.5 text-[#8A6A00] dark:text-[#F7E39A]">★ {a.avaliacao}</b> : null}</span>
+                                        <span className="block text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">{[a.responsavel?.nome ? `atendido por ${a.responsavel.nome}` : "", a.encerrado_por && a.encerrado_por !== a.responsavel?.nome ? `encerrado por ${a.encerrado_por}` : "", `${a.mensagens} mensagem(ns)`].filter(Boolean).join(" · ")}</span>
+                                    </span>
+                                    <Icone nome={aberto ? "recolher" : "expandir"} className="h-4 w-4 flex-none" />
+                                </button>
+                                {aberto && (
+                                    <div className="flex flex-col gap-1 border-t border-[#F0F2F5] bg-[#F7F4EF] px-3 py-3 dark:border-white/10 dark:bg-[#1C2334]">
+                                        {(det === undefined || det === "carregando") && <p className="py-2 text-center text-[14px]">Carregando…</p>}
+                                        {typeof det === "string" && det !== "carregando" && <p className="py-2 text-center text-[14px] font-bold text-[#B42318] dark:text-[#FF9C92]">{det}</p>}
+                                        {det && typeof det === "object" && (
+                                            <>
+                                                {det.transferencias.map((t, i) => (
+                                                    <div key={`t${i}`} className="mx-auto my-1 rounded-xl bg-[#E9EDF2] px-3 py-1.5 text-[12.5px] font-bold text-[#4A5468] dark:bg-white/10 dark:text-[#C9D1DE]">Transferido em {dataCurta(t.em)} de {t.de || "—"} para {t.para || "—"}{t.observacao ? `: ${t.observacao}` : ""}</div>
+                                                ))}
+                                                {det.mensagens.length === 0 && <p className="text-center text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">Sem mensagens neste atendimento.</p>}
+                                                {det.mensagens.map((m, i) => (
+                                                    <div key={m.id} className="flex flex-col"><Bolha m={m} conversa={conversa} eu={eu} onApagar={() => { }} primeiraDoBloco={i === 0 || det.mensagens[i - 1].autor_tipo !== m.autor_tipo} /></div>
+                                                ))}
+                                            </>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>,
+        document.body,
+    );
+}
+
 /** "Dados da mensagem" (como no WhatsApp): quem leu, quem ainda não leu e quem reagiu com cada emoji. */
 function DadosMensagem({ m, conversa, eu, minha, onFechar }: { m: Mensagem; conversa: TConversa; eu: number; minha: boolean; onFechar: () => void }) {
     const outros = conversa.membros.filter((p) => p.usuario_id !== eu && p.usuario_id !== m.autor_usuario_id && p.papel !== "observador");
@@ -1203,6 +1274,20 @@ export default function JanelaConversa(props: {
     // pacote 5B: o painel do cliente fica na página (terceira coluna ou por cima); o texto de cobrança volta por aqui
     const abrirCliente = () => props.onAbrirCliente?.();
     const [orcIa, setOrcIa] = useState(false); // orçamento preparado pela Aurora (19/10/2026)
+    // 15/12/2026: atendimentos anteriores deste cliente (carrega uma vez ao abrir a conversa; não fica consultando)
+    const [anteriores, setAnteriores] = useState<AtendAnterior[]>([]);
+    const [verAnteriores, setVerAnteriores] = useState(false);
+    useEffect(() => {
+        setAnteriores([]);
+        setVerAnteriores(false);
+        if (props.conversa.tipo !== "externo") return;
+        let vivo = true;
+        const atual = props.conversa.atendimento_id;
+        msgGet<{ atendimentos: AtendAnterior[] }>("historico_clientes", { conversa_id: props.conversa.id, limite: 30 }, false)
+            .then((r) => { if (vivo) setAnteriores((r.atendimentos || []).filter((a) => a.id !== atual)); })
+            .catch(() => { });
+        return () => { vivo = false; };
+    }, [props.conversa.id, props.conversa.atendimento_id]); // eslint-disable-line react-hooks/exhaustive-deps
     const [mango, setMango] = useState<ResumoMango | null>(null); // histórico da Mango (21/11/2026)
     const [verMango, setVerMango] = useState(false);
     useEffect(() => {
@@ -1461,6 +1546,19 @@ export default function JanelaConversa(props: {
     const fixadas = props.fixadas || [];
     const idsFixadas = fixadas.map((x) => x.id);
     const responder = props.onResponder ? (m: Mensagem) => { props.onResponder!(m); setTimeout(() => campo.current?.focus(), 50); } : undefined;
+    // 15/12/2026: no começo da conversa, o aviso de que o cliente já foi atendido antes, com o botão para ler (só leitura)
+    if (!props.temMais && anteriores.length) {
+        const ult = anteriores[0];
+        itens.push(
+            <button key="anteriores" type="button" onClick={() => setVerAnteriores(true)} className="my-2 flex min-h-[48px] items-center gap-3 self-center rounded-2xl border border-[#C9D1DE] bg-white px-4 py-2 text-left text-[14px] shadow-[0_1px_0.5px_rgba(31,38,56,0.13)] hover:bg-[#F4F8FC] dark:border-white/20 dark:bg-[#232B3F] dark:hover:bg-white/10">
+                <Icone nome="clock" className="h-5 w-5 flex-none text-[#3D6A99] dark:text-[#A9BED6]" />
+                <span className="min-w-0">
+                    <span className="block font-extrabold">Este cliente já foi atendido {anteriores.length === 1 ? "1 vez" : `${anteriores.length} vezes`}</span>
+                    <span className="block text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">Último{ult.responsavel?.nome ? ` com ${ult.responsavel.nome}` : ""} em {dataCurta(ult.encerrado_em || ult.aberto_em)} · toque para ler a conversa</span>
+                </span>
+            </button>,
+        );
+    }
     // 30/11/2026: "Antes deste atendimento" — o que foi mandado ao cliente antes (disparo, acolhimento), para a primeira resposta dele não ficar solta
     const contexto = !props.temMais ? (props.contexto || []).filter((x) => !porId.has(x.id)) : [];
     if (contexto.length) {
@@ -1559,6 +1657,7 @@ export default function JanelaConversa(props: {
                                         { icone: "search", rotulo: "Buscar nesta conversa", acao: alternarBusca },
                                         { icone: "user", rotulo: props.painelClienteAberto ? "Fechar painel do cliente" : "Cliente · contrato e parcelas", acao: abrirCliente },
                                         ...(props.onEtiquetas ? [{ icone: "tag", rotulo: "Etiquetas", acao: props.onEtiquetas }] : []),
+                                        ...(anteriores.length ? [{ icone: "clock", rotulo: `Atendimentos anteriores (${anteriores.length})`, acao: () => setVerAnteriores(true) }] : []),
                                         ...(mango && (mango.atendimentos > 0 || mango.mensagens > 0) ? [{ icone: "clock", rotulo: "Histórico da Mango", acao: () => setVerMango(true) }] : []),
                                         ...(props.onSalvarContato ? [{ icone: c.contato?.salvo ? "editar" : "contato", rotulo: c.contato?.salvo ? "Editar nome do contato" : "Salvar contato", acao: props.onSalvarContato }] : []),
                                     ] as { icone: string; rotulo: string; acao: () => void }[]).map((o) => (
@@ -1606,6 +1705,7 @@ export default function JanelaConversa(props: {
                     </button>
                 )}
                 {verMango && <HistoricoMango conversaId={c.id} resumo={mango} onFechar={() => setVerMango(false)} />}
+                {verAnteriores && anteriores.length > 0 && <AtendimentosAnteriores conversa={c} lista={anteriores} eu={perfil.id} onFechar={() => setVerAnteriores(false)} />}
                 {orcIa && <OrcamentoAurora conversaId={c.id} onFechar={() => setOrcIa(false)} onUsar={(t) => { setTexto(t); setOrcIa(false); }} />}
                 {externo && (c.setor || (c.etiquetas && c.etiquetas.length > 0) || (!props.painelClienteAberto && (c.contato?.contratos || []).length > 0) || selJanela) && (
                     <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#E6E9EE] bg-white px-3 py-1.5 [scrollbar-width:none] dark:border-white/12 dark:bg-[#232B3F] [&::-webkit-scrollbar]:hidden">

@@ -3,7 +3,7 @@
 /**
  * Histórico de atendimentos de clientes (WhatsApp) — componente usado em dois lugares:
  *  - rota /messenger-historico (página "messenger-historico", Gestão: vê todos);
- *  - botão Histórico da tela do Messenger (todos: quem não é da Gestão vê só os atendimentos em que participou).
+ *  - botão Histórico da tela do Messenger (15/12/2026: Gestão e atendentes veem todos os atendimentos encerrados).
  * O filtro é feito pelo servidor (messenger.php?action=historico_clientes). Somente leitura.
  */
 import React, { useCallback, useEffect, useState } from "react";
@@ -41,10 +41,10 @@ export default function HistoricoClientes({ embutido = false, onVoltar }: { embu
     const buscar = useCallback(async (mais = false) => {
         setCarregando(true);
         try {
-            const d = await msgGet<{ atendimentos: Item[]; tem_mais: boolean; gestao?: boolean }>("historico_clientes", { q, de, ate, antes_id: mais && lista.length ? lista[lista.length - 1].id : "" });
+            const d = await msgGet<{ atendimentos: Item[]; tem_mais: boolean; gestao?: boolean; todos?: boolean }>("historico_clientes", { q, de, ate, antes_id: mais && lista.length ? lista[lista.length - 1].id : "" });
             setLista(mais ? [...lista, ...d.atendimentos] : d.atendimentos);
             setTemMais(d.tem_mais);
-            setGestao(!!d.gestao);
+            setGestao(!!d.gestao || !!d.todos); // 15/12/2026: atendentes também veem todos
             setErro("");
         } catch (e: any) {
             setErro(e.message);
@@ -73,7 +73,7 @@ export default function HistoricoClientes({ embutido = false, onVoltar }: { embu
                     <div className="hidden h-14 w-14 flex-none items-center justify-center rounded-[18px] bg-[#313C55] text-white md:flex dark:bg-[#3D6A99]"><Icone nome="clock" className="h-[26px] w-[26px]" /></div>
                     <div className="min-w-0 flex-1">
                         <h1 className="m-0 text-2xl font-extrabold md:text-[32px]">Histórico de atendimentos</h1>
-                        <p className="mt-1 text-[15px] text-[#5B6478] dark:text-[#AEB9CF]">Atendimentos de clientes do WhatsApp já encerrados.{gestao === null ? "" : gestao ? " Você vê todos (Gestão)." : " Você vê os atendimentos em que participou."}</p>
+                        <p className="mt-1 text-[15px] text-[#5B6478] dark:text-[#AEB9CF]">Atendimentos de clientes do WhatsApp já encerrados.{gestao === null ? "" : gestao ? " Você vê todos os atendimentos." : " Você vê os atendimentos em que participou."}</p>
                     </div>
                     {onVoltar ? (
                         <button type="button" onClick={onVoltar} className="flex h-11 items-center rounded-xl border border-[#C9D1DE] bg-white px-4 text-sm font-bold dark:border-white/25 dark:bg-[#232B3F]">Voltar ao Messenger</button>
@@ -118,7 +118,7 @@ export default function HistoricoClientes({ embutido = false, onVoltar }: { embu
                                         <div className="text-[13px] font-semibold text-[#5B6478] dark:text-[#AEB9CF]">{sel.atendimento.cliente.telefone} · aberto {dataHora(sel.atendimento.aberto_em)} · encerrado {dataHora(sel.atendimento.encerrado_em)}</div>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2 bg-[#FCF3CC] px-4 py-2 text-[13px] font-extrabold dark:bg-[#F2CB3F]/15" role="status"><Icone nome="lock" className="h-4 w-4" />Somente leitura{gestao ? " · acesso da Gestão" : " · atendimento em que você participou"}</div>
+                                <div className="flex items-center gap-2 bg-[#FCF3CC] px-4 py-2 text-[13px] font-extrabold dark:bg-[#F2CB3F]/15" role="status"><Icone nome="lock" className="h-4 w-4" />Somente leitura{gestao ? "" : " · atendimento em que você participou"}</div>
                                 {sel.transferencias.length > 0 && (
                                     <div className="flex flex-col gap-1.5 border-b border-[#E3E8F0] bg-white px-4 py-3 text-[13.5px] dark:border-white/12 dark:bg-[#232B3F]">
                                         <div className="text-xs font-extrabold uppercase tracking-wider text-[#5B6478] dark:text-[#AEB9CF]">Transferências</div>
