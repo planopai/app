@@ -704,8 +704,9 @@ function AtendimentosAnteriores({ conversa, lista, eu, onFechar }: { conversa: T
         }
     };
     useEffect(() => { Object.keys(abertos).forEach((k) => abertos[+k] && carregar(+k)); }, [abertos]); // eslint-disable-line react-hooks/exhaustive-deps
+    // z-[10000]: acima do Messenger (z-1000 dentro das abas do computador), como o visualizador de fotos
     return createPortal(
-        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/40 sm:items-center sm:p-6" onClick={onFechar}>
+        <div className="fixed inset-0 z-[10000] flex items-end justify-center bg-black/40 sm:items-center sm:p-6" onClick={onFechar} data-pai-overlay>
             <div role="dialog" aria-modal="true" aria-label="Atendimentos anteriores deste cliente" onClick={(e) => e.stopPropagation()} className="flex max-h-[90dvh] w-full max-w-[680px] flex-col overflow-hidden rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] text-[#1F2638] shadow-2xl sm:rounded-3xl dark:bg-[#232B3F] dark:text-white">
                 <div className="flex items-start gap-3 border-b border-[#EEF0F3] bg-[#F4F8FC] px-5 py-4 dark:border-white/10 dark:bg-[#3D6A99]/15">
                     <div className="min-w-0 flex-1">
