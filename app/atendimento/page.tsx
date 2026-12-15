@@ -390,10 +390,21 @@ export default function AtendimentoPage() {
     }, [delId, carregarDados]);
 
     // Polling / init
+    // 15/12/2026: com a aba escondida (minimizada ou atrás de outra) não consulta; ao voltar, atualiza na hora.
+    // Uma tela visível num segundo monitor ou TV continua atualizando normalmente.
     useEffect(() => {
         carregarDados();
-        const id = setInterval(carregarDados, 30000);
-        return () => clearInterval(id);
+        const id = setInterval(() => {
+            if (document.visibilityState !== "hidden") carregarDados();
+        }, 30000);
+        const aoVoltar = () => {
+            if (document.visibilityState === "visible") carregarDados();
+        };
+        document.addEventListener("visibilitychange", aoVoltar);
+        return () => {
+            clearInterval(id);
+            document.removeEventListener("visibilitychange", aoVoltar);
+        };
     }, [carregarDados]);
 
     /* ============================================================
