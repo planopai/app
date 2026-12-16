@@ -26,6 +26,7 @@ import { formatarSelo, useContadores } from "@/components/shell/useContadores";
 import { BlocoTela, CartaoInfo, GRADE_BLOCOS, GRADE_CARTOES, ROTULO_SECAO, TOM_DO_MODULO } from "@/components/shell/ModuloHub";
 import { IconChevronDown } from "@tabler/icons-react"; // 19/11/2026: módulos expansíveis no computador
 import CartaoMeusIndicadores from "./meus-indicadores/CartaoInicio"; // 15/12/2026: cartão Meus indicadores
+import { IconBarcode } from "@tabler/icons-react"; // 16/12/2026: atalho para ler o código de barras do produto
 
 /**
  * Tela inicial (rota "/"): junta o visual aprovado da repaginada com o que a home anterior já tinha.
@@ -280,6 +281,17 @@ export default function HomePage() {
                         >
                             <IconX size={18} />
                         </button>
+                    ) : null}
+                    {/* 16/12/2026: ler o código de barras na hora do atendimento; abre a Consulta de produtos já com a câmera */}
+                    {pronto && has("produtos") ? (
+                        <Link
+                            href="/produtos?ler=1"
+                            aria-label="Ler código de barras do produto"
+                            title="Ler código de barras do produto"
+                            className="grid size-11 shrink-0 place-items-center rounded-lg border-l border-[#E3E8F0] pl-1 text-[#313C55] hover:bg-[#EEF2F7] dark:border-white/[0.12] dark:text-white dark:hover:bg-white/10"
+                        >
+                            <IconBarcode size={24} stroke={1.8} />
+                        </Link>
                     ) : null}
                 </div>
 

@@ -2,7 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BarcodeScannerModal } from "../estoque/components/ui/LeitorCodigo"; // 16/12/2026: leitura do código de barras
 import {
+    IconBarcode,
     IconChevronDown,
     IconChevronLeft,
     IconChevronRight,
@@ -1003,6 +1005,12 @@ export default function Page() {
 
     const [produtoDepositosOpen, setProdutoDepositosOpen] = useState(false);
     const [selectedProduto, setSelectedProduto] = useState<Produto | null>(null);
+    /*
+     * 16/12/2026: leitura do código de barras (atalho do Início e do ícone do app: /produtos?ler=1).
+     * Leu o código → janela "É este produto?" → Sim abre os detalhes do produto.
+     */
+    const [lendo, setLendo] = useState(false);
+    const [lido, setLido] = useState<{ codigo: string; produto: Produto | null } | null>(null);
 
     const depById = useMemo(
         () => new Map(depositos.map((d) => [d.id, d])),
@@ -1165,6 +1173,38 @@ export default function Page() {
         setProdutoDepositosOpen(true);
     }
 
+    // Abre a câmera sozinho quando a tela vem do atalho (?ler=1) e tira o parâmetro do endereço.
+    useEffect(() => {
+        try {
+            const u = new URL(window.location.href);
+            if (u.searchParams.get("ler") === "1") {
+                setLendo(true);
+                u.searchParams.delete("ler");
+                window.history.replaceState(null, "", u.pathname + (u.search ? u.search : "") + u.hash);
+            }
+        } catch {
+            /* sem atalho */
+        }
+    }, []);
+    const fecharLeitor = useCallback(() => setLendo(false), []);
+    const aoLerCodigo = useCallback((codigo: string) => setLido({ codigo: codigo.trim(), produto: null }), []);
+    // Procura o produto lido (depois que a lista carregou). Prefere o produto de venda, que é o que a Consulta mostra.
+    const produtoLido = useMemo(() => {
+        if (!lido) return null;
+        const c = lido.codigo;
+        const iguais = produtos.filter((p) => String(p.codigo_barras || "").trim() === c);
+        return iguais.find((p) => ehDeVenda(p)) || iguais[0] || null;
+    }, [lido, produtos, ehDeVenda]);
+    const fecharLido = useCallback(() => setLido(null), []);
+    useEffect(() => {
+        if (!lido) return;
+        const k = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setLido(null);
+        };
+        window.addEventListener("keydown", k);
+        return () => window.removeEventListener("keydown", k);
+    }, [lido]);
+
     // Referências estáveis: evitam que as janelas refaçam o efeito (e o foco) a cada digitação.
     const fecharFiltros = useCallback(() => setFilterOpen(false), []);
     const fecharDetalhes = useCallback(() => setProdutoDepositosOpen(false), []);
@@ -1232,6 +1272,17 @@ export default function Page() {
                                     className="pl-11"
                                 />
                             </label>
+
+                            {/* 16/12/2026: ler o código de barras do produto */}
+                            <button
+                                type="button"
+                                onClick={() => setLendo(true)}
+                                aria-label="Ler código de barras"
+                                title="Ler código de barras"
+                                className="grid size-12 shrink-0 place-items-center rounded-xl bg-[#F1F4F8] text-[#313C55] hover:bg-[#E9EFF6] dark:bg-[#1C2334] dark:text-white dark:hover:bg-white/[0.08]"
+                            >
+                                <IconBarcode size={22} stroke={1.8} aria-hidden="true" />
+                            </button>
 
                             {/* Celular: só ícone (48px) com selo flutuante */}
                             <button
@@ -1384,6 +1435,68 @@ export default function Page() {
                 produto={selectedProduto}
                 rows={selectedProdutoDepositos}
             />
+
+            {/* 16/12/2026: leitura do código de barras e confirmação do produto lido */}
+            <BarcodeScannerModal open={lendo} title="Ler código de barras" onClose={fecharLeitor} onDetected={aoLerCodigo} />
+            {lido ? (
+                <Janela
+                    label="Confirmar o produto lido"
+                    title={produtoLido ? (/^(URNA|CAIXA DE OSSOS)/i.test(String(produtoLido.categoria_nome || nomeCategoria(produtoLido))) ? "É esta urna?" : "É este produto?") : loading ? "Procurando o produto…" : "Código não encontrado"}
+                    subtitle={`Código ${lido.codigo}`}
+                    onClose={fecharLido}
+                    closeLabel="Fechar"
+                    maxWidth="lg:max-w-[460px]"
+                    footer={
+                        <div className="grid grid-cols-2 gap-2 lg:flex lg:gap-3">
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    setLido(null);
+                                    setLendo(true);
+                                }}
+                            >
+                                <IconBarcode size={18} stroke={1.8} aria-hidden="true" />
+                                {produtoLido ? "Não, ler outro" : "Ler de novo"}
+                            </Button>
+                            {produtoLido ? (
+                                <Button
+                                    type="button"
+                                    variant="solid"
+                                    onClick={() => {
+                                        abrirDepositosDoProduto(produtoLido);
+                                        setLido(null);
+                                    }}
+                                >
+                                    Sim, abrir
+                                </Button>
+                            ) : (
+                                <Button type="button" variant="solid" onClick={fecharLido}>
+                                    Pesquisar pelo nome
+                                </Button>
+                            )}
+                        </div>
+                    }
+                >
+                    {produtoLido ? (
+                        <div className="flex items-center gap-4">
+                            <PhotoThumb url={getProdutoFotoPrincipal(produtoLido)} className="size-24 rounded-2xl" />
+                            <div className="min-w-0">
+                                <div className="break-words text-[17px] font-extrabold leading-snug">{produtoLido.nome}</div>
+                                <div className="mt-1 text-sm text-[#5B6478] dark:text-[#AEB9CF]">
+                                    {nomeCategoria(produtoLido)} · {nomeFabricante(produtoLido)}
+                                </div>
+                                {!ehDeVenda(produtoLido) ? (
+                                    <div className="mt-1 text-[13px] text-[#5B6478] dark:text-[#AEB9CF]">Este item não é de venda e não aparece na lista da Consulta.</div>
+                                ) : null}
+                            </div>
+                        </div>
+                    ) : loading ? (
+                        <p className="text-sm text-[#5B6478] dark:text-[#AEB9CF]">Carregando a lista de produtos…</p>
+                    ) : (
+                        <p className="text-sm text-[#5B6478] dark:text-[#AEB9CF]">Nenhum produto ativo tem este código. Leia de novo ou pesquise pelo nome.</p>
+                    )}
+                </Janela>
+            ) : null}
         </main>
     );
 }

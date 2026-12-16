@@ -137,21 +137,41 @@ function cartao(lado: "frente" | "verso", e: EtqShowroom | null): string {
     }
     return `<div class="tag">${moldura}<div class="cx"><div class="meio">${svgCodigo(e.codigo, 48, 19, 0.5)}<div class="num" style="font-size:12px;margin-top:.8mm">${esc(e.codigo)}</div></div>${e.fabricante ? `<div class="rod">${esc(e.fabricante)}</div>` : ""}</div></div>`;
 }
-function htmlShowroom(lista: EtqShowroom[]): string {
-    const paginas: string[] = [];
+/**
+ * Opções da impressão do showroom (16/12/2026). A impressora do PAI não vira papel grosso sozinha,
+ * então o frente e verso é manual: primeiro só as frentes, a pessoa vira as folhas e depois só os versos.
+ *  lado: "ambos" (frente e verso automático), "frentes" ou "versos".
+ *  espelhar: versos com as colunas trocadas, para virar a folha pela borda longa (padrão).
+ *  girar: versos de cabeça para baixo (quando a folha entra invertida na segunda passada).
+ *  inverter: versos na ordem contrária (quando a pilha sai da impressora invertida).
+ */
+export type OpcoesShowroom = { lado?: "ambos" | "frentes" | "versos"; espelhar?: boolean; girar?: boolean; inverter?: boolean };
+
+function htmlShowroom(lista: EtqShowroom[], o: OpcoesShowroom = {}): string {
+    const lado = o.lado ?? "ambos";
+    const espelhar = o.espelhar ?? true;
+    const frentes: string[] = [];
+    const versos: string[] = [];
+    const total = Math.ceil(lista.length / 4);
     for (let i = 0; i < lista.length; i += 4) {
+        const n = i / 4 + 1;
         const g = [lista[i], lista[i + 1], lista[i + 2], lista[i + 3]].map((x) => x ?? null);
-        paginas.push(`<div class="pg a4"><div class="grade">${g.map((x) => cartao("frente", x)).join("")}</div><div class="obs">Frentes · cortar na linha tracejada · imprimir frente e verso virando pela borda longa</div></div>`);
-        // verso espelhado: na mesma linha, as colunas trocam de lugar
-        const v = [g[1], g[0], g[3], g[2]];
-        paginas.push(`<div class="pg a4"><div class="grade">${v.map((x) => cartao("verso", x)).join("")}</div><div class="obs">Versos</div></div>`);
+        frentes.push(`<div class="pg a4"><div class="grade">${g.map((x) => cartao("frente", x)).join("")}</div><div class="obs">Folha ${n} de ${total} · frentes · cortar na linha tracejada</div></div>`);
+        // espelhado: na mesma linha as colunas trocam de lugar, para casar com a frente ao virar pela borda longa
+        const v = espelhar ? [g[1], g[0], g[3], g[2]] : g;
+        versos.push(`<div class="pg a4"><div class="grade${o.girar ? " girada" : ""}">${v.map((x) => cartao("verso", x)).join("")}</div><div class="obs">Folha ${n} de ${total} · versos</div></div>`);
     }
-    return paginas.join("");
+    if (o.inverter) versos.reverse();
+    if (lado === "frentes") return frentes.join("");
+    if (lado === "versos") return versos.join("");
+    return frentes.map((f, k) => f + versos[k]).join("");
 }
 const CSS_SHOWROOM = `
 /* 288 mm e não 297: a folha tem de caber na área de impressão, senão o navegador abre uma página a mais em branco */
 .a4{width:210mm;height:288mm}
 .a4 .grade{position:absolute;top:9.5mm;left:25mm;width:160mm;display:grid;grid-template-columns:75mm 75mm;column-gap:10mm;row-gap:8mm}
+/* girada: 180° em torno do centro do papel A4 (105 × 148,5 mm), para a folha que entra invertida; a grade cai no mesmo lugar */
+.a4 .grade.girada{transform:rotate(180deg);transform-origin:80mm 139mm}
 .a4 .obs{position:absolute;left:0;right:0;top:3mm;text-align:center;font-size:8px;color:#000}
 .tag{position:relative;width:75mm;height:135mm;background:#fff;clip-path:polygon(6.35mm 0,68.65mm 0,75mm 6.35mm,75mm 135mm,0 135mm,0 6.35mm)}
 .tag.vazio{clip-path:none}
@@ -170,7 +190,7 @@ const CSS_SHOWROOM = `
 `;
 
 /** Documento completo de uma impressão (cada etiqueta ou folha numa página). */
-export function documentoEtiquetas(tipo: TipoEtiqueta, itens: Array<EtqDeposito | EtqMostruario | EtqShowroom>): string {
+export function documentoEtiquetas(tipo: TipoEtiqueta, itens: Array<EtqDeposito | EtqMostruario | EtqShowroom>, opcoes: OpcoesShowroom = {}): string {
     let corpo = "";
     let pagina = "";
     let css = CSS_BASE;
@@ -183,7 +203,7 @@ export function documentoEtiquetas(tipo: TipoEtiqueta, itens: Array<EtqDeposito 
         pagina = "@page{size:80mm 40mm;margin:0}";
         css += CSS_MOSTRUARIO;
     } else {
-        corpo = htmlShowroom(itens as EtqShowroom[]);
+        corpo = htmlShowroom(itens as EtqShowroom[], opcoes);
         pagina = "@page{size:A4 portrait;margin:0}";
         css += CSS_SHOWROOM;
     }
@@ -191,9 +211,9 @@ export function documentoEtiquetas(tipo: TipoEtiqueta, itens: Array<EtqDeposito 
 }
 
 /** Abre a janela de impressão do navegador com as etiquetas (página escondida, removida depois). */
-export async function imprimirEtiquetas(tipo: TipoEtiqueta, itens: Array<EtqDeposito | EtqMostruario | EtqShowroom>): Promise<void> {
+export async function imprimirEtiquetas(tipo: TipoEtiqueta, itens: Array<EtqDeposito | EtqMostruario | EtqShowroom>, opcoes: OpcoesShowroom = {}): Promise<void> {
     if (!itens.length) return;
-    const html = documentoEtiquetas(tipo, itens);
+    const html = documentoEtiquetas(tipo, itens, opcoes);
     const ifr = document.createElement("iframe");
     ifr.setAttribute("aria-hidden", "true");
     ifr.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
