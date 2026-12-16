@@ -130,7 +130,7 @@ const CSS_MOSTRUARIO = `
 /** 01 · Showroom: frente e verso do cartão (75 × 135 mm, cantos de cima chanfrados, furo para o cordão). */
 function cartao(lado: "frente" | "verso", e: EtqShowroom | null): string {
     if (!e) return '<div class="tag vazio"></div>';
-    const moldura = `<svg class="corte" viewBox="0 0 283 510" preserveAspectRatio="none" aria-hidden="true"><polygon points="24.5,0.5 258.5,0.5 282.5,24.5 282.5,509.5 0.5,509.5 0.5,24.5" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="1" stroke-dasharray="4 3"/></svg><div class="furo"></div><div class="m1"></div><div class="m2"></div>`;
+    const moldura = `<svg class="corte" viewBox="0 0 283 510" preserveAspectRatio="none" aria-hidden="true"><polygon points="24.5,0.5 258.5,0.5 282.5,24.5 282.5,509.5 0.5,509.5 0.5,24.5" fill="none" stroke="#000" stroke-width=".6" stroke-dasharray="3 4"/></svg><div class="furo"></div><div class="m1"></div><div class="m2"></div>`;
     if (lado === "frente") {
         const tam = e.nome.length > 10 ? 36 : 46;
         return `<div class="tag">${moldura}<div class="cx"><div class="meio"><div class="nome serif" style="font-size:${tam}px">${esc(e.nome)}</div><div class="orn"><i></i><b></b><i></i></div>${e.frase ? `<p class="frase serif">${esc(e.frase)}</p>` : ""}</div>${e.linha ? `<div class="rod">Linha ${esc(e.linha)}</div>` : ""}</div></div>`;
@@ -152,7 +152,7 @@ const CSS_SHOWROOM = `
 /* 288 mm e não 297: a folha tem de caber na área de impressão, senão o navegador abre uma página a mais em branco */
 .a4{width:210mm;height:288mm}
 .a4 .grade{position:absolute;top:9.5mm;left:25mm;width:160mm;display:grid;grid-template-columns:75mm 75mm;column-gap:10mm;row-gap:8mm}
-.a4 .obs{position:absolute;left:0;right:0;top:3mm;text-align:center;font-size:8px;color:#555}
+.a4 .obs{position:absolute;left:0;right:0;top:3mm;text-align:center;font-size:8px;color:#000}
 .tag{position:relative;width:75mm;height:135mm;background:#fff;clip-path:polygon(6.35mm 0,68.65mm 0,75mm 6.35mm,75mm 135mm,0 135mm,0 6.35mm)}
 .tag.vazio{clip-path:none}
 .tag .corte{position:absolute;inset:0;width:100%;height:100%}
