@@ -59,13 +59,23 @@ function faltas(tipo: TipoEtiqueta, p: ProdEtq): string[] {
     return f;
 }
 
-function Previa({ tipo, item }: { tipo: TipoEtiqueta; item: EtqDeposito | EtqMostruario | EtqShowroom }) {
-    const html = useMemo(() => documentoEtiquetas(tipo, [item]), [tipo, item]);
-    // 80 × 40 mm = 302 × 151 px; A4 = 794 × 1123 px (mostra a primeira folha, das frentes)
-    const [w, h, esc] = tipo === "showroom" ? [794, 1123, 0.42] : [302, 151, 1.4];
+function Previa({ tipo, itens }: { tipo: TipoEtiqueta; itens: Array<EtqDeposito | EtqMostruario | EtqShowroom> }) {
+    const html = useMemo(
+        // Só na prévia: um contorno tracejado separa cada etiqueta/folha (não vai para a impressão).
+        () => documentoEtiquetas(tipo, itens).replace("</style>", "@media screen{.pg{outline:1px dashed #C9D1DC;outline-offset:-1px}}</style>"),
+        [tipo, itens],
+    );
+    // 80 × 40 mm = 302 × 151 px; folha do showroom 210 × 288 mm = 794 × 1089 px. Mostra todas as etiquetas da fila, uma embaixo da outra
+    // (no showroom: cada folha de frentes seguida da folha de versos).
+    const [w, h, esc] = tipo === "showroom" ? [794, 1089, 0.42] : [302, 151, 1.4]; // folha de 210 × 288 mm (lib/etiquetas.ts)
+    const paginas = tipo === "showroom" ? Math.ceil(itens.length / 4) * 2 : itens.length;
+    const alturaTotal = h * Math.max(1, paginas);
+    const visivel = Math.min(alturaTotal * esc, tipo === "showroom" ? h * esc : 151 * 1.4 * 3 + 8);
     return (
-        <div style={{ width: `${w * esc}px`, height: `${h * esc}px`, overflow: "hidden", borderRadius: "8px", boxShadow: "0 0 0 1px var(--line, #E3E8F0)", background: "#fff", flex: "none" }}>
-            <iframe title="Prévia da etiqueta" srcDoc={html} scrolling="no" style={{ width: `${w}px`, height: `${h}px`, border: 0, transform: `scale(${esc})`, transformOrigin: "0 0", pointerEvents: "none" }} />
+        <div style={{ width: `${w * esc + (alturaTotal * esc > visivel ? 12 : 0)}px`, height: `${visivel}px`, overflowY: alturaTotal * esc > visivel ? "auto" : "hidden", overflowX: "hidden", borderRadius: "8px", boxShadow: "0 0 0 1px var(--line, #E3E8F0)", background: "#fff", flex: "none" }}>
+            <div style={{ width: `${w * esc}px`, height: `${alturaTotal * esc}px`, overflow: "hidden" }}>
+                <iframe title="Prévia das etiquetas" srcDoc={html} scrolling="no" style={{ width: `${w}px`, height: `${alturaTotal}px`, border: 0, transform: `scale(${esc})`, transformOrigin: "0 0", pointerEvents: "none" }} />
+            </div>
         </div>
     );
 }
@@ -142,14 +152,20 @@ export default function Page() {
 
     const linhas = fila.map((i) => ({ i, p: porId.get(i.id) })).filter((x): x is { i: ItemFila; p: ProdEtq } => !!x.p);
     const total = linhas.reduce((a, x) => a + (x.p.codigo_barras ? qtd(x.i) : 0), 0);
-    const previa = linhas.find((x) => x.p.codigo_barras);
-
-    const imprimir = async () => {
-        const itens: Array<EtqDeposito | EtqMostruario | EtqShowroom> = [];
+    // Tudo o que vai para a impressora, na ordem da fila (a prévia mostra o mesmo; até 200 para não pesar a tela).
+    const itensFila = useMemo(() => {
+        const out: Array<EtqDeposito | EtqMostruario | EtqShowroom> = [];
         for (const { i, p } of linhas) {
             if (!p.codigo_barras) continue;
-            for (let k = 0; k < qtd(i); k++) itens.push(paraEtiqueta(tipo, p));
+            for (let k = 0; k < qtd(i); k++) out.push(paraEtiqueta(tipo, p));
         }
+        return out;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fila, porId, tipo]);
+    const itensPrevia = useMemo(() => itensFila.slice(0, 200), [itensFila]);
+
+    const imprimir = async () => {
+        const itens = itensFila;
         if (!itens.length) return setErro("Nenhuma etiqueta para imprimir.");
         setBusy(true);
         setErro("");
@@ -230,19 +246,20 @@ export default function Page() {
                         </p>
                     )}
                 </div>
-                {previa ? (
+                {itensPrevia.length ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: "8px", alignItems: m ? "flex-start" : "flex-end" }}>
                         <p className="flbl" style={{ margin: 0 }}>
-                            Prévia{tipo === "showroom" ? " · folha das frentes" : ""}
+                            Prévia · {tipo === "showroom" ? `${itensPrevia.length} ${itensPrevia.length === 1 ? "cartão" : "cartões"}, frentes e versos` : `${itensPrevia.length} ${itensPrevia.length === 1 ? "etiqueta" : "etiquetas"}`}
+                            {itensFila.length > itensPrevia.length ? ` (mostrando ${itensPrevia.length} de ${itensFila.length})` : ""}
                         </p>
-                        <Previa tipo={tipo} item={paraEtiqueta(tipo, previa.p)} />
+                        <Previa tipo={tipo} itens={itensPrevia} />
                     </div>
                 ) : null}
             </div>
 
             <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end" }}>
                 <span className="sm" style={{ flex: "1", minWidth: "220px" }}>
-                    {tipo === "showroom" ? "Impressora comum, papel A4 grosso, frente e verso pela borda longa." : "Escolha a Elgin L42 e deixe as margens em “Nenhuma”."}
+                    {tipo === "showroom" ? "Impressora comum, papel A4 grosso, frente e verso pela borda longa. No Safari, desmarque “Imprimir cabeçalhos e rodapés”." : "Escolha a Elgin L42 e deixe as margens em “Nenhuma”. No Safari, desmarque “Imprimir cabeçalhos e rodapés”."}
                 </span>
                 {linhas.length ? (
                     <button type="button" className="btn" onClick={() => setFilas((f) => ({ ...f, [tipo]: [] }))}>

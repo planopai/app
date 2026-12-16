@@ -149,9 +149,10 @@ function htmlShowroom(lista: EtqShowroom[]): string {
     return paginas.join("");
 }
 const CSS_SHOWROOM = `
-.a4{width:210mm;height:297mm}
+/* 288 mm e não 297: a folha tem de caber na área de impressão, senão o navegador abre uma página a mais em branco */
+.a4{width:210mm;height:288mm}
 .a4 .grade{position:absolute;top:9.5mm;left:25mm;width:160mm;display:grid;grid-template-columns:75mm 75mm;column-gap:10mm;row-gap:8mm}
-.a4 .obs{position:absolute;left:0;right:0;bottom:3mm;text-align:center;font-size:8px;color:#555}
+.a4 .obs{position:absolute;left:0;right:0;top:3mm;text-align:center;font-size:8px;color:#555}
 .tag{position:relative;width:75mm;height:135mm;background:#fff;clip-path:polygon(6.35mm 0,68.65mm 0,75mm 6.35mm,75mm 135mm,0 135mm,0 6.35mm)}
 .tag.vazio{clip-path:none}
 .tag .corte{position:absolute;inset:0;width:100%;height:100%}
