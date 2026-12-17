@@ -111,7 +111,7 @@ export async function sincronizar() {
  *  - se o servidor responder 429 ou 5xx (cheio), espera 1 min antes do próximo aviso periódico.
  *  O aviso de "saiu do app" (visivel = false), que libera a notificação no aparelho, continua indo na hora.
  */
-const PRESENCA_INTERVALO_MS = 60000;
+const PRESENCA_INTERVALO_MS = 120000; // 17/12/2026 (lentidão): era 60 s; o servidor tolera 150 s (notificação) e 180 s (online)
 const PRESENCA_CHAVE = "pai.messenger.presenca.ultima"; // último aviso "visível" de qualquer aba deste navegador
 let presencaLigada = false;
 function ligarPresenca() {
