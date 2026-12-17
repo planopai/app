@@ -200,22 +200,85 @@ export default function MessengerPage() {
     const perfilRef = useRef<Perfil | null>(null);
     selRef.current = selId;
     perfilRef.current = perfil;
+    // 17/12/2026: as listas atuais, para encaixar a mensagem nova sem recarregar (ver aplicarNaLista)
+    const conversasRef = useRef<Conversa[]>([]);
+    const filaRef = useRef<Conversa[]>([]);
+    conversasRef.current = conversas;
+    filaRef.current = fila;
+    const listaCarregadaEm = useRef(0); // última recarga completa da lista
+    const listaMexidaLocal = useRef(false); // a lista foi ajustada aqui desde a última recarga (a conferência confirma)
 
     /* ---------- carregamento ---------- */
+    // 17/12/2026 (lentidão): setores à parte — quase nunca mudam; carregam ao abrir, ao voltar para a tela e a cada 5 min
+    // (antes iam junto com a lista, a cada mensagem nova).
+    const setoresEm = useRef(0);
+    const carregarSetores = useCallback(() => {
+        setoresEm.current = Date.now();
+        msgGet<{ setores: Setor[] }>("setores", {}, false).then((d) => setSetores(d.setores.filter((x) => x.ativo))).catch(() => setSetores([]));
+    }, []);
     const carregarListas = useCallback(async () => {
         try {
+            listaCarregadaEm.current = Date.now();
+            listaMexidaLocal.current = false;
             const [lista, pf] = await Promise.all([msgGet<Conversa[]>("conversas"), perfil ? Promise.resolve(perfil) : msgGet<Perfil>("perfil")]);
             setConversas(lista);
             if (!perfil) setPerfil(pf);
             if (pf.atendente) setFila(await msgGet<Conversa[]>("fila").catch(() => []));
-            msgGet<{ setores: Setor[] }>("setores", {}, false).then((d) => setSetores(d.setores.filter((x) => x.ativo))).catch(() => setSetores([]));
+            if (!setoresEm.current) carregarSetores();
             setErro("");
         } catch (e: any) {
             setErro(e.message);
         } finally {
             setCarregando(false);
         }
-    }, [perfil]);
+    }, [perfil, carregarSetores]);
+
+    /**
+     * 17/12/2026 (lentidão): mensagem nova de uma conversa que JÁ está na lista (ou na fila) — atualiza só aquela linha
+     * (última mensagem, não lidas, sobe para o topo), sem buscar a lista inteira no servidor (eram 3 pedidos por
+     * mensagem, para cada pessoa com o Messenger aberto). Devolve false quando não dá para encaixar (conversa nova,
+     * nota interna, mensagem do sistema...): aí recarrega como antes. A conferência (useEffect abaixo) recarrega a
+     * lista de vez em quando para corrigir qualquer diferença.
+     * Não lidas: mesma regra do servidor (formatarConversas): conta mensagem de outra pessoa, não do sistema.
+     */
+    const aplicarNaLista = useCallback((m: Mensagem): boolean => {
+        if (!m || !m.id || !m.conversa_id || m.autor_tipo === "sistema" || m.interna) return false;
+        const eu = perfilRef.current?.id ?? 0;
+        const naLista = conversasRef.current.find((c) => c.id === m.conversa_id);
+        const naFila = filaRef.current.find((c) => c.id === m.conversa_id);
+        if (!naLista && !naFila) return false;
+        const atualizar = (c: Conversa): Conversa => {
+            const ult = c.ultima_mensagem;
+            if (ult && ult.id > m.id) return c; // chegou fora de ordem: a lista já tem uma mais nova
+            const mesma = !!ult && ult.id === m.id; // a mesma mensagem de novo (ex.: confirmação do meu envio)
+            const abertaNaTela = selRef.current === c.id && document.visibilityState === "visible"; // a tela marca como lida
+            const contar = !mesma && !abertaNaTela && !c.gestao_acompanha && !m.apagada && (m.autor_usuario_id ?? 0) !== eu;
+            return {
+                ...c,
+                ultima_mensagem: m,
+                ultima_mensagem_em: mesma ? c.ultima_mensagem_em : m.criado_em || c.ultima_mensagem_em,
+                nao_lidas: contar ? (c.nao_lidas || 0) + 1 : c.nao_lidas,
+            };
+        };
+        if (naLista) {
+            setConversas((cs) => {
+                const i = cs.findIndex((c) => c.id === m.conversa_id);
+                if (i < 0) return cs;
+                const nova = atualizar(cs[i]);
+                if (nova === cs[i]) return cs;
+                const resto = cs.filter((_, j) => j !== i);
+                if (nova.fixada || nova.ultima_mensagem_em === cs[i].ultima_mensagem_em) {
+                    return cs.map((c, j) => (j === i ? nova : c)); // fixada (ou sem mensagem nova): fica onde está
+                }
+                // mesma ordem do servidor: fixadas no topo, depois a mensagem mais recente primeiro
+                const posicao = resto.filter((c) => c.fixada).length;
+                return [...resto.slice(0, posicao), nova, ...resto.slice(posicao)];
+            });
+        }
+        if (naFila) setFila((fs) => fs.map((c) => (c.id === m.conversa_id ? atualizar(c) : c))); // a fila mantém a ordem dela
+        listaMexidaLocal.current = true;
+        return true;
+    }, []);
 
     const abrirConversa = useCallback(async (id: number, manterMensagens = false) => {
         setSelId(id);
@@ -266,6 +329,33 @@ export default function MessengerPage() {
         if (id) abrirConversa(id);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    /*
+     * 17/12/2026: conferência da lista. Só recarrega se a lista foi ajustada aqui (aplicarNaLista) desde a última
+     * recarga — no máximo a cada 3 min com a tela visível. Ao voltar para a tela, recarrega se a última recarga tem
+     * mais de 1 min (cobre o que mudou enquanto estava escondida). Setores: a cada 5 min e ao voltar.
+     */
+    const carregarListasRef = useRef(carregarListas);
+    carregarListasRef.current = carregarListas;
+    useEffect(() => {
+        const CONFERENCIA_MS = 3 * 60 * 1000;
+        const SETORES_MS = 5 * 60 * 1000;
+        const t = setInterval(() => {
+            if (document.visibilityState !== "visible") return;
+            if (listaMexidaLocal.current && Date.now() - listaCarregadaEm.current >= CONFERENCIA_MS) void carregarListasRef.current();
+            if (Date.now() - setoresEm.current >= SETORES_MS) carregarSetores();
+        }, 30000);
+        const aoVoltar = () => {
+            if (document.visibilityState !== "visible") return;
+            if (listaCarregadaEm.current && Date.now() - listaCarregadaEm.current > 60000) void carregarListasRef.current();
+            if (setoresEm.current && Date.now() - setoresEm.current > 60000) carregarSetores();
+        };
+        document.addEventListener("visibilitychange", aoVoltar);
+        return () => {
+            clearInterval(t);
+            document.removeEventListener("visibilitychange", aoVoltar);
+        };
+    }, [carregarSetores]);
     // 26/11/2026: quadro "Mesmo contrato" do painel do cliente abre a conversa de outra pessoa do contrato
     useEffect(() => {
         const abrir = (e: Event) => {
@@ -332,7 +422,8 @@ export default function MessengerPage() {
                         msgPost("marcar_lida", { conversa_id: m.conversa_id, ate_id: m.id }).then(() => window.dispatchEvent(new Event("messenger:lida"))).catch(() => {});
                     }
                 }
-                agendarRecarga();
+                // 17/12/2026: conversa que já está na lista só atualiza a linha; o resto recarrega como antes
+                if (!aplicarNaLista(m)) agendarRecarga();
             } else if (nome === "fixadas") {
                 if (dados.conversa_id === aberta) setFixadas(dados.fixadas || []);
             } else if (nome === "reacao") {
@@ -363,7 +454,7 @@ export default function MessengerPage() {
             parar();
             pararSeg();
         };
-    }, [agendarRecarga, abrirConversa]);
+    }, [agendarRecarga, abrirConversa, aplicarNaLista]);
 
     /* ---------- listas por aba ---------- */
     const porSetor = (c: Conversa) => filtroSetor === 0 || (filtroSetor === -1 ? !c.setor_id : c.setor_id === filtroSetor);
