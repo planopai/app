@@ -7,6 +7,9 @@
  * Veículos e Pendências. O mês é escolhido (o atual em andamento e os anteriores). Só a nota, sem valores em R$,
  * sem ranking (cada pilar diz se está acima, na média ou abaixo da equipe), sem comentários das famílias e sem
  * contestação. Back-end: meus_indicadores_01.php (novo). Prévia aprovada: canvas "Meus indicadores (prévia)".
+ * 16/12/2026: aba Vendas (quem tem meta): venda acumulada do mês numa barra com as marcas da meta e das faixas,
+ * o fator de vendas, quanto falta para a próxima faixa e as OS do mês (coroa do site ou da Aurora não conta).
+ * Sem valor de prêmio.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -50,6 +53,21 @@ type Dados = {
         conferencias: { total: number; ok: number } | null;
         insumos_media: { produto: string; media: number; equipe: number | null }[];
     } | null;
+    vendas?: {
+        aplica: boolean;
+        venda: number;
+        meta: number;
+        fator: number | null;
+        calculado: number | null;
+        faixa: string | null;
+        proxima: { valor: number; fator: number; falta: number; rotulo: string } | null;
+        adaptacao: string | null;
+        marcas: { valor: number; fator: number; rotulo: string }[];
+        piso: number;
+        teto: number;
+        vale_premio: boolean;
+        os: { numero_os: string; data: string; tipo: string; valor: number; nao_conta: string | null }[];
+    } | null;
     veiculos?: {
         nota: number | null;
         excessos: Excesso[];
@@ -60,11 +78,11 @@ type Dados = {
         vel: number;
     };
 };
-type Aba = 'nota' | 'atendimentos' | 'veiculos' | 'pendencias';
+type Aba = 'nota' | 'vendas' | 'atendimentos' | 'veiculos' | 'pendencias';
 
 const URL_API = 'https://api.planoassistencialintegrado.com.br/meus_indicadores_01.php';
-const NOME_PILAR: Record<string, string> = { familias: 'Famílias', gestor: 'Gestão', comercial: 'Comercial', app: 'Aplicativo', veiculos: 'Veículos' };
-const COR_PILAR: Record<string, string> = { familias: '#B3CE52', gestor: '#3D6A99', comercial: '#F2CB3F', app: '#B3CE52', veiculos: '#F2CB3F' };
+const NOME_PILAR: Record<string, string> = { familias: 'Famílias', gestor: 'Gestão', app: 'Aplicativo', veiculos: 'Veículos' };
+const COR_PILAR: Record<string, string> = { familias: '#B3CE52', gestor: '#3D6A99', app: '#B3CE52', veiculos: '#F2CB3F' };
 
 class SessaoExpirada extends Error {}
 
@@ -89,6 +107,8 @@ const nota0 = (v?: number | null) => (v === null || v === undefined ? '—' : Ma
 const dataHora = (s?: string | null) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)} às ${s.slice(11, 13)}h${s.slice(14, 16)}` : '');
 const dia = (s?: string | null) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : '');
 const maiusc = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const brl = (v?: number | null) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+const fat = (v?: number | null) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 const CARTAO = 'rounded-2xl border border-[#E3E8F0] bg-white p-4 shadow-sm dark:border-white/[0.12] dark:bg-[#232B3F] sm:p-5';
 const SUB = 'text-[13px] leading-snug text-[#5B6478] dark:text-[#AEB9CF]';
@@ -154,6 +174,7 @@ export default function MeusIndicadoresPage() {
     const tanato = dados?.funcao === 'tanato';
     const abas: [Aba, string][] = [
         ['nota', 'Nota'],
+        ...(dados?.vendas ? ([['vendas', 'Vendas']] as [Aba, string][]) : []),
         ['atendimentos', tanato ? 'Procedimentos' : 'Atendimentos'],
         ['veiculos', 'Veículos'],
         ['pendencias', 'Pendências'],
@@ -218,6 +239,7 @@ export default function MeusIndicadoresPage() {
                         {dados && !dados.sem_cadastro ? (
                             <div className={`flex flex-col gap-4 ${carregando ? 'opacity-60' : ''}`}>
                                 {aba === 'nota' ? <AbaNota d={dados} /> : null}
+                                {aba === 'vendas' ? <AbaVendas d={dados} /> : null}
                                 {aba === 'atendimentos' ? (tanato ? <AbaProcedimentos d={dados} /> : <AbaAtendimentos d={dados} />) : null}
                                 {aba === 'veiculos' ? <AbaVeiculos d={dados} /> : null}
                                 {aba === 'pendencias' ? <AbaPendencias d={dados} /> : null}
@@ -328,6 +350,79 @@ function AbaNota({ d }: { d: Dados }) {
                     </div>
                 </section>
             ) : null}
+        </>
+    );
+}
+
+function AbaVendas({ d }: { d: Dados }) {
+    const v = d.vendas;
+    if (!v) return <SemAvaliacao />;
+    const topo = Math.max(...v.marcas.map((m) => m.valor), v.venda, 1) * 1.12;
+    const pct = (x: number) => `${Math.min(100, (x / topo) * 100)}%`;
+    const bateu = v.venda >= v.meta;
+    const prox = v.proxima;
+    return (
+        <>
+            <section className={CARTAO}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-extrabold uppercase tracking-[0.08em] text-[#5B6478] dark:text-[#AEB9CF]">Sua venda do mês</span>
+                    <span className="flex flex-wrap gap-1.5">
+                        {d.em_andamento ? <span className={`${SELO} ${S_AMARELO}`}>Mês em andamento</span> : null}
+                        {!v.vale_premio ? <span className={`${SELO} ${S_AZUL}`}>Mês de teste</span> : null}
+                    </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
+                    <span className="text-[40px] font-extrabold leading-none tabular-nums">{brl(v.venda)}</span>
+                    <span className="text-right">
+                        <span className="block text-[12.5px] font-extrabold uppercase tracking-[0.06em] text-[#5B6478] dark:text-[#AEB9CF]">Fator de vendas</span>
+                        <span className={`text-[32px] font-extrabold leading-none tabular-nums ${v.adaptacao ? '' : bateu ? 'text-[#3F5A0A] dark:text-[#CFE38A]' : ''}`}>{fat(v.fator)}</span>
+                    </span>
+                </div>
+                <div className="pb-9 pt-5">
+                    <div className="relative h-4 rounded-full bg-[#EEF2F7] dark:bg-white/[0.08]" role="img" aria-label={`Vendeu ${brl(v.venda)}; meta de ${brl(v.meta)}`}>
+                        <div className={`absolute inset-y-0 left-0 rounded-full ${bateu ? 'bg-[#B3CE52]' : 'bg-[#3D6A99]'}`} style={{ width: pct(v.venda) }} />
+                        {v.marcas.map((m) => (
+                            <div key={m.rotulo} className="absolute -top-1 h-6 w-0.5 bg-[#313C55] dark:bg-white" style={{ left: pct(m.valor) }}>
+                                <span className="absolute left-1/2 top-7 -translate-x-1/2 whitespace-nowrap text-[11.5px] font-bold text-[#5B6478] dark:text-[#AEB9CF]">
+                                    {m.rotulo} {fat(m.fator)}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+                <p className={SUB}>
+                    {v.adaptacao
+                        ? `Você está no período de adaptação até ${v.adaptacao.slice(5, 7)}/${v.adaptacao.slice(0, 4)}: o fator fica em 1,00 (pela venda seria ${fat(v.calculado)}).`
+                        : prox
+                          ? `Faltam ${brl(prox.falta)} para ${prox.rotulo === 'Meta' ? 'bater a meta' : prox.rotulo === 'Máximo' ? 'chegar ao fator máximo' : `a faixa ${prox.rotulo}`} (fator ${fat(prox.fator)}).`
+                          : 'Você chegou ao fator máximo. A partir daqui, cada venda ainda aumenta o prêmio do mês de toda a equipe.'}{' '}
+                    Meta do mês: {brl(v.meta)}. Abaixo dela o fator vai de {fat(v.piso)} a 1,00; o máximo é {fat(v.teto)}.
+                    {!v.vale_premio ? ' Neste mês de teste o fator é só mostrado: não muda o prêmio.' : ''}
+                </p>
+            </section>
+
+            <section className={CARTAO}>
+                <h2 className={H2}>OS do mês</h2>
+                <p className={`${SUB} mt-1`}>OS fechadas que você abriu, com o desconto dado e sem o translado. Coroa pedida pelo site ou pela Aurora não conta.</p>
+                {v.os.length ? (
+                    <div className="mt-2 flex flex-col">
+                        {v.os.map((o) => (
+                            <div key={o.numero_os} className={`flex items-center justify-between gap-3 border-b border-[#E3E8F0] py-2 text-[14px] last:border-b-0 dark:border-white/[0.08] ${o.nao_conta ? 'opacity-60' : ''}`}>
+                                <span className="min-w-0">
+                                    {o.numero_os} · {o.tipo}
+                                    <span className={`block ${SUB} text-[12px]`}>
+                                        {dia(o.data)}
+                                        {o.nao_conta ? ` · não conta: pedido ${o.nao_conta === 'site' ? 'do site' : 'pela Aurora'}` : ''}
+                                    </span>
+                                </span>
+                                <b className={`shrink-0 tabular-nums ${o.nao_conta ? 'line-through' : ''}`}>{brl(o.valor)}</b>
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <p className={`${SUB} mt-2`}>Nenhuma OS fechada aberta por você neste mês.</p>
+                )}
+            </section>
         </>
     );
 }
