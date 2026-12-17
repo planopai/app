@@ -15,7 +15,7 @@
  */
 import * as Ably from "ably";
 import Push from "ably/push";
-import { apiJson, MESSENGER_API, msgGet } from "./api";
+import { apiJson, CABECALHO_JSON_SIMPLES, MESSENGER_API, msgGet } from "./api";
 import { iniciarAvisos } from "./avisos";
 
 /** Service worker só das notificações do Messenger (escopo próprio /push/ably/, separado do OneSignal). */
@@ -140,7 +140,7 @@ function ligarPresenca() {
         if (visivel) gravarUltima();
         apiJson(
             `${MESSENGER_API}?action=presenca`,
-            { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visivel }), keepalive: true },
+            { method: "POST", headers: CABECALHO_JSON_SIMPLES, body: JSON.stringify({ visivel }), keepalive: true }, // sem pré-consulta
             false
         ).catch((e: any) => {
             const st = Number(e?.status || 0);
