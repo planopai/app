@@ -157,40 +157,40 @@ export default function RelatorioAtendimentosPage() {
             <>
                 {rel && (
                     <CartoesOS itens={[
-                        { rotulo: "Sem translado", valor: brl(g.valor_sem_translado), cor: "#313C55", sub: porTipo.length ? porTipo.map(([t, v]) => `${ROTULO[t] || t} ${brl(v.valor_sem_translado)}`).join(" · ") : `${g.quantidade || 0} OS` },
-                        { rotulo: "Translado excluído", valor: brl(g.translado), cor: "#C9CFD9", sub: `total ${brl(g.valor_total)}` },
+                        { rotulo: "Sem translado e terceiros", valor: brl(g.valor_sem_translado), cor: "#313C55", sub: porTipo.length ? porTipo.map(([t, v]) => `${ROTULO[t] || t} ${brl(v.valor_sem_translado)}`).join(" · ") : `${g.quantidade || 0} OS` },
+                        { rotulo: "Translado e terceiros excluídos", valor: brl((Number(g.translado) || 0) + (Number(g.terceiros) || 0)), cor: "#C9CFD9", sub: `translado ${brl(g.translado)} · terceiros ${brl(g.terceiros)} · total ${brl(g.valor_total)}` },
                     ]} />
                 )}
                 {rel && (
-                    <BlocoRelatorio titulo="Por agente" direita="OS · Sem translado"
-                        linhas={porAgente.map((a) => ({ rotulo: a.agente || "—", sub: `total ${brl(a.valor_total)}${a.translado > 0 ? ` · translado ${brl(a.translado)}` : ""}`, valor: `${a.quantidade} · ${brl(a.valor_sem_translado)}` }))} />
+                    <BlocoRelatorio titulo="Por agente" direita="OS · Sem translado e terceiros"
+                        linhas={porAgente.map((a) => ({ rotulo: a.agente || "—", sub: `total ${brl(a.valor_total)}${a.translado > 0 ? ` · translado ${brl(a.translado)}` : ""}${a.terceiros > 0 ? ` · terceiros ${brl(a.terceiros)}` : ""}`, valor: `${a.quantidade} · ${brl(a.valor_sem_translado)}` }))} />
                 )}
                 <ListaCompactaOS
-                    titulo={`${linhas.length} OS`} total={linhas.length ? "valor sem translado" : undefined} carregando={loading} vazio="Nenhuma OS no período com esses filtros."
+                    titulo={`${linhas.length} OS`} total={linhas.length ? "valor sem translado e terceiros" : undefined} carregando={loading} vazio="Nenhuma OS no período com esses filtros."
                     linhas={linhas.map((l, i) => ({
                         chave: chaveDe(l, i), numero: l.numero_os, situacao: situacaoDaOS(l), valor: brl(l.valor_sem_translado), nome: l.falecido || "—",
-                        meta: [l.tipo_rotulo, l.agente, dataL(l.data), l.translado > 0 ? `translado ${brl(l.translado)}` : ""].filter(Boolean).join(" · "),
+                        meta: [l.tipo_rotulo, l.agente, dataL(l.data), l.translado > 0 ? `translado ${brl(l.translado)}` : "", l.terceiros > 0 ? `terceiros ${brl(l.terceiros)}` : ""].filter(Boolean).join(" · "),
                     }))}
                     onMais={abrirResumo}
                 />
-                {rel && linhas.length ? <div className="text-right text-lg font-black tabular-nums">Total sem translado: {brl(g.valor_sem_translado)}</div> : null}
+                {rel && linhas.length ? <div className="text-right text-lg font-black tabular-nums">Total sem translado e terceiros: {brl(g.valor_sem_translado)}</div> : null}
             </>
         );
         doc = () => ({
-            titulo: nomeCompletoRelatorio(tipo), subtitulo: `Particular, Dif e Coroa sem translado · ${periodo} · ${linhas.length} OS`, arquivo,
-            resumo: [["OS no período", String(linhas.length)], ["Translado excluído", brl(g.translado), `total ${brl(g.valor_total)}`], ["Total sem translado", brl(g.valor_sem_translado)]],
+            titulo: nomeCompletoRelatorio(tipo), subtitulo: `Particular, Dif e Coroa sem translado e sem serviços de terceiros · ${periodo} · ${linhas.length} OS`, arquivo,
+            resumo: [["OS no período", String(linhas.length)], ["Translado excluído", brl(g.translado), `total ${brl(g.valor_total)}`], ["Terceiros excluídos", brl(g.terceiros)], ["Total sem translado e terceiros", brl(g.valor_sem_translado)]],
             secoes: [
                 {
-                    titulo: "OS do período", numericas: [6, 7, 8],
-                    cabecalho: ["OS", "Situação", "Tipo", "Data", "Falecido", "Agente", "Total", "Translado", "Sem translado"],
-                    linhas: linhas.map((l) => [l.numero_os, situacaoDaOS(l).texto, l.tipo_rotulo, dataL(l.data), l.falecido || "—", l.agente || "—", brl(l.valor_total), l.translado > 0 ? brl(l.translado) : "—", brl(l.valor_sem_translado)]),
-                    rodape: [`Total · ${linhas.length} OS`, "", "", "", "", "", brl(g.valor_total), brl(g.translado), brl(g.valor_sem_translado)],
+                    titulo: "OS do período", numericas: [6, 7, 8, 9],
+                    cabecalho: ["OS", "Situação", "Tipo", "Data", "Falecido", "Agente", "Total", "Translado", "Terceiros", "Sem translado e terceiros"],
+                    linhas: linhas.map((l) => [l.numero_os, situacaoDaOS(l).texto, l.tipo_rotulo, dataL(l.data), l.falecido || "—", l.agente || "—", brl(l.valor_total), l.translado > 0 ? brl(l.translado) : "—", l.terceiros > 0 ? brl(l.terceiros) : "—", brl(l.valor_sem_translado)]),
+                    rodape: [`Total · ${linhas.length} OS`, "", "", "", "", "", brl(g.valor_total), brl(g.translado), brl(g.terceiros), brl(g.valor_sem_translado)],
                 },
                 {
-                    titulo: "Por agente", numericas: [1, 2, 3, 4], largura: "640px",
-                    cabecalho: ["Agente", "OS", "Total", "Translado", "Sem translado"],
-                    linhas: porAgente.map((a) => [a.agente || "—", a.quantidade, brl(a.valor_total), a.translado > 0 ? brl(a.translado) : "—", brl(a.valor_sem_translado)]),
-                    rodape: ["Total", linhas.length, brl(g.valor_total), brl(g.translado), brl(g.valor_sem_translado)],
+                    titulo: "Por agente", numericas: [1, 2, 3, 4, 5], largura: "720px",
+                    cabecalho: ["Agente", "OS", "Total", "Translado", "Terceiros", "Sem translado e terceiros"],
+                    linhas: porAgente.map((a) => [a.agente || "—", a.quantidade, brl(a.valor_total), a.translado > 0 ? brl(a.translado) : "—", a.terceiros > 0 ? brl(a.terceiros) : "—", brl(a.valor_sem_translado)]),
+                    rodape: ["Total", linhas.length, brl(g.valor_total), brl(g.translado), brl(g.terceiros), brl(g.valor_sem_translado)],
                 },
             ],
         });
@@ -467,7 +467,7 @@ export default function RelatorioAtendimentosPage() {
     /* ---------------- resumo da OS (⋮) ---------------- */
     const camposResumo = (r: any): [string, React.ReactNode, boolean?][] => {
         const base: [string, React.ReactNode, boolean?][] = [["Falecido", r.falecido || "—"], ["Agente", r.agente || "—"], ["Data", dataL(r.data)]];
-        if (tipo === "bonus") return [...base, ["Total", brl(r.valor_total)], ["Translado", r.translado > 0 ? `− ${brl(r.translado)}` : "—"], ["Sem translado", brl(r.valor_sem_translado), true]];
+        if (tipo === "bonus") return [...base, ["Total", brl(r.valor_total)], ["Translado", r.translado > 0 ? `− ${brl(r.translado)}` : "—"], ["Terceiros", r.terceiros > 0 ? `− ${brl(r.terceiros)}` : "—"], ["Sem translado e terceiros", brl(r.valor_sem_translado), true]];
         if (tipo === "completo") return [...base, ["Bruto", brl(r.bruto)], ["Desconto", r.desconto > 0 ? brl(-r.desconto) : "—"], ["Total", brl(r.valor_total), true], ["Recebido", brl(r.recebido)], ["A receber", brl(r.a_receber)], ["Pagamento", (r.pagamentos || []).map((p: any) => `${p.forma} ${brl(p.valor)}`).join(" + ") || "—"]];
         if (tipo === "coroas") return [...base, ["Origem", r.origem], ["Coroa", `${r.tipo} · ${r.modelo}`], ["Frase da faixa", r.faixa || "—"], ["Cobrado", r.valor === null ? r.paga : brl(r.valor), true], ["Custo", r.custo === null ? "—" : brl(r.custo)]];
         if (tipo === "pendencias") return [["Falecido", r.falecido || "—"], ["Agente", r.agente || "—"], ["Situação", r.detalhe], ["Valor", brl(r.valor), true], ["Parada há", situacaoDiasTexto(r.dias)]];

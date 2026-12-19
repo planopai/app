@@ -284,6 +284,20 @@ export default function OSDoAtendimento({
     const [resp, setResp] = useState<Responsavel>({ nome: "", cpf: "" });
     const [erro, setErro] = useState("");
     const [aba, setAba] = useState<number | null>(null);
+    // Adicional do serviço terceirizado (19/12/2026): recarga refaz a lista de OS depois de lançar o adicional.
+    const [recarga, setRecarga] = useState(0);
+    const [terc, setTerc] = useState<ServicoTerceiro[]>([]);
+    const [janelaTerc, setJanelaTerc] = useState(false);
+
+    useEffect(() => {
+        let vivo = true;
+        osGet("adicional_terceiro", { atendimento_id: atendimentoId })
+            .then((r) => vivo && setTerc(Array.isArray(r?.dados?.servicos) ? r.dados.servicos : []))
+            .catch(() => vivo && setTerc([]));   // servidor sem a ação ainda: a faixa não aparece
+        return () => {
+            vivo = false;
+        };
+    }, [atendimentoId, recarga]);
 
     useEffect(() => {
         let vivo = true;
@@ -304,7 +318,7 @@ export default function OSDoAtendimento({
         return () => {
             vivo = false;
         };
-    }, [atendimentoId]);
+    }, [atendimentoId, recarga]);
 
     // Esc fecha só esta janela (não o "Editar registro" de trás). Com uma janela interna aberta (valor, desconto, assinatura), Esc não faz nada.
     useEffect(() => {
@@ -319,6 +333,23 @@ export default function OSDoAtendimento({
     }, [sobreposto, onFechar]);
 
     const atual = lista?.find((o) => o.id === aba) ?? null;
+    const temAberta = !!lista?.some((o) => o.status === "ABERTA");
+    const tercLancado = terc.reduce((t, s) => t + (Number(s.item?.valor) || 0), 0);
+    const mostrarTerc = terc.length > 0 && (temAberta || tercLancado > 0);
+
+    // Janela dentro do painel: o clique nela não chega ao fundo escuro (que fecha a OS).
+    const janela = janelaTerc ? (
+        <JanelaAdicionalTerceiro
+            atendimentoId={atendimentoId}
+            servicos={terc}
+            onFechar={() => setJanelaTerc(false)}
+            onSalvo={() => {
+                setJanelaTerc(false);
+                setRecarga((n) => n + 1);
+                onMudou?.();
+            }}
+        />
+    ) : null;
 
     const painel = (
         <div
@@ -366,9 +397,27 @@ export default function OSDoAtendimento({
             {lista && lista.length === 0 ? <div className="m-4 rounded-xl border border-[#E3E8F0] p-6 text-center text-sm dark:border-white/[0.12]">Este atendimento ainda não tem OS. Salve o registro para gerar.</div> : null}
             {!lista && !erro ? <div className="m-4 text-sm text-[#5B6478] dark:text-[#AEB9CF]">Carregando as OS…</div> : null}
 
-            {atual ? <OSComAcoes key={atual.id} osId={atual.id} numero={atual.numero_os} responsavel={resp} onMudou={() => onMudou?.()} familia={(lista || []).find((o) => o.natureza === "PARTICULAR" && o.status === "ABERTA") ?? null} /> : null}
+            {mostrarTerc ? (
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#E3E8F0] bg-[#E9EFF6] px-4 py-2 text-sm dark:border-white/[0.12] dark:bg-[#3D6A99]/20 sm:px-5">
+                    <div className="min-w-0 flex-1 leading-snug">
+                        <b>Serviço terceirizado:</b> {terc.filter((s) => s.terceirizado).map((s) => s.rotulo).join(", ") || "—"}
+                        <span className="text-[#5B6478] dark:text-[#AEB9CF]">
+                            {tercLancado > 0 ? ` · adicional na OS da família: ${brl(tercLancado)}` : " · sem adicional lançado"}
+                        </span>
+                    </div>
+                    {temAberta ? (
+                        <button type="button" className={BTN_SEC} onClick={() => setJanelaTerc(true)}>
+                            Adicional do terceiro
+                        </button>
+                    ) : null}
+                </div>
+            ) : null}
+
+            {atual ? <OSComAcoes key={`${atual.id}-${recarga}`} osId={atual.id} numero={atual.numero_os} responsavel={resp} onMudou={() => onMudou?.()} familia={(lista || []).find((o) => o.natureza === "PARTICULAR" && o.status === "ABERTA") ?? null} /> : null}
+            {janela}
         </div>
     );
+
 
     if (!sobreposto) return painel;
     if (typeof document === "undefined") return null;
@@ -377,6 +426,84 @@ export default function OSDoAtendimento({
             {painel}
         </div>,
         document.body,
+    );
+}
+
+/* ---------------------------------------------------------------- Adicional do serviço terceirizado (19/12/2026) ---------------------------------------------------------------- */
+
+type ServicoTerceiro = {
+    servico: "TANATOPRAXIA" | "TRANSLADO";
+    rotulo: string;
+    terceirizado: boolean;
+    item: { id: number; valor: number; numero_os: string; os_status: string } | null;
+};
+
+/**
+ * Valor que a outra empresa cobrou a mais na conservação ou no translado, repassado à família com o aceite dela.
+ * Vai como item próprio na OS da família (Dif.Prf, Dif.Soc ou Prt); a OS do convênio não muda. Valor 0 tira o adicional.
+ * Não entra em comissão, avaliação nem vendas (os_regras.php → sqlValorTerceirosOS; rh_avaliacao.php → avOsDoMes).
+ */
+function JanelaAdicionalTerceiro({ atendimentoId, servicos, onFechar, onSalvo }: { atendimentoId: number | string; servicos: ServicoTerceiro[]; onFechar: () => void; onSalvo: () => void }) {
+    const fmt = (v: number) => (v > 0 ? v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
+    const [valores, setValores] = useState<Record<string, string>>(() => Object.fromEntries(servicos.map((s) => [s.servico, fmt(Number(s.item?.valor) || 0)])));
+    const [erro, setErro] = useState("");
+    const [salvando, setSalvando] = useState(false);
+    const fechada = (s: ServicoTerceiro) => !!s.item && s.item.os_status !== "ABERTA";
+
+    const salvar = async () => {
+        setErro("");
+        setSalvando(true);
+        try {
+            for (const s of servicos) {
+                if (fechada(s)) continue;
+                const novo = Math.round(num(valores[s.servico]) * 100) / 100;
+                const antes = Number(s.item?.valor) || 0;
+                if (Math.abs(novo - antes) < 0.005) continue;
+                if (novo > 0 && !s.terceirizado) throw new Error(`${s.rotulo} não está mais marcado como terceirizado no registro: deixe o valor em branco para tirar o adicional.`);
+                await osPost("adicional_terceiro", { atendimento_id: atendimentoId, servico: s.servico, valor: novo.toFixed(2) }, true);
+            }
+            onSalvo();
+        } catch (e: any) {
+            setErro(e?.message || "Não foi possível lançar o adicional.");
+        } finally {
+            setSalvando(false);
+        }
+    };
+
+    return (
+        <ModalSimples titulo="Adicional do terceiro" sub="Valor que a outra empresa cobrou a mais, repassado à família com o aceite dela." onFechar={onFechar}>
+            <div className="flex flex-col gap-3">
+                {servicos.map((s) => (
+                    <label key={s.servico} className="block">
+                        <span className="mb-1 block text-xs font-extrabold uppercase tracking-wide text-[#5B6478] dark:text-[#AEB9CF]">{s.rotulo}</span>
+                        <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold">R$</span>
+                            <input
+                                inputMode="decimal"
+                                className={inputCls}
+                                placeholder="0,00"
+                                value={valores[s.servico] ?? ""}
+                                disabled={salvando || fechada(s)}
+                                onChange={(e) => setValores((v) => ({ ...v, [s.servico]: e.target.value }))}
+                            />
+                        </div>
+                        {fechada(s) ? (
+                            <span className="mt-1 block text-xs text-[#5B6478] dark:text-[#AEB9CF]">A {s.item?.numero_os} já foi concluída: para mudar, o Financeiro reabre a OS.</span>
+                        ) : !s.terceirizado ? (
+                            <span className="mt-1 block text-xs text-[#B42318] dark:text-[#FF9C92]">Não está mais marcado como terceirizado: deixe em branco para tirar.</span>
+                        ) : null}
+                    </label>
+                ))}
+                <p className="text-xs leading-snug text-[#5B6478] dark:text-[#AEB9CF]">
+                    Entra na OS da família como item próprio. A OS do convênio não muda. Esse valor é repassado à outra empresa e não entra em comissão nem em vendas. Em branco tira o adicional.
+                </p>
+                {erro ? <div role="alert" className="rounded-xl border border-[#B42318]/40 bg-[#FDECEA] p-3 text-sm font-semibold text-[#B42318] dark:bg-[#FF9C92]/15 dark:text-[#FF9C92]">{erro}</div> : null}
+                <div className="mt-1 grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+                    <button type="button" className={BTN_SEC} onClick={onFechar} disabled={salvando}>Voltar</button>
+                    <button type="button" className={BTN_PRI} onClick={salvar} disabled={salvando}>{salvando ? "Salvando…" : "Salvar"}</button>
+                </div>
+            </div>
+        </ModalSimples>
     );
 }
 

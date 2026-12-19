@@ -77,7 +77,7 @@ type Venda = {
 type Comissao = { id: number; competencia: string; situacao: 'ABERTA' | 'LIBERADA' | 'PAGA'; data_pagamento: string | null; liberado_em: string | null; liberado_por_nome?: string | null };
 type Integracao = { id: number; favorecido: string; descricao: string; natureza: string; natureza_unymos: string | null; valor: number; vencimento: string | null; situacao: string; ref_externa: string | null };
 type Totais = { agentes: number; vendas: number; adesoes?: number; viagens: number; bruto: number; vales: number; a_pagar: number; saldo_negativo: number };
-type OS = { os_id: number; numero_os: string; tipo: string; data: string; valor_total: number; translado: number; valor: number; agente?: string | null };
+type OS = { os_id: number; numero_os: string; tipo: string; data: string; valor_total: number; translado: number; terceiros?: number; valor: number; agente?: string | null };
 type Aba = 'pessoas' | 'agentes' | 'vendas' | 'unymos' | 'anteriores';
 
 const URL_API = 'https://api.planoassistencialintegrado.com.br/rh_comissao.php';
@@ -390,7 +390,7 @@ export default function ComissoesPage() {
                     const a = agentes.find((x) => x.colaborador_id === p.colaborador_id);
                     const pt = partes[p.colaborador_id];
                     const linhas: DemoLinha[] = [
-                        { descricao: 'Base do mês', detalhe: `OS particulares e diferenças concluídas no mês, sem translado${base.corrigida ? ' (corrigida pela Gestão)' : ''}`, valor: base.usada },
+                        { descricao: 'Base do mês', detalhe: `OS particulares e diferenças concluídas no mês, sem translado e sem serviços de terceiros${base.corrigida ? ' (corrigida pela Gestão)' : ''}`, valor: base.usada },
                         { descricao: `Faixa da comissão: ${pctBR(base.percentual, 2)}% da base`, detalhe: 'valor de cada agente com nota 100', valor: base.valor_base },
                         {
                             descricao: 'Nota da avaliação do mês',
@@ -407,7 +407,7 @@ export default function ComissoesPage() {
                     secoes.push({
                         titulo: 'Comissão de vendas',
                         linhas: [
-                            { descricao: 'Vendas do mês', detalhe: v ? `${v.qtd_os} OS particulares e diferenças, sem translado${v.justificativa ? ` · ${v.justificativa}` : ''}` : null, valor: v?.vendas ?? null },
+                            { descricao: 'Vendas do mês', detalhe: v ? `${v.qtd_os} OS particulares e diferenças, sem translado e sem serviços de terceiros${v.justificativa ? ` · ${v.justificativa}` : ''}` : null, valor: v?.vendas ?? null },
                             ...(v?.forma === 'PERCENTUAL' && v.percentual !== null ? [{ descricao: 'Percentual', texto: `${pctBR(v.percentual, 2)}%` }] : []),
                             { descricao: 'Comissão de vendas', detalhe: vd.situacao === 'A_CONFIRMAR' ? 'aguardando a confirmação da Gestão' : null, valor: vd.situacao === 'A_CONFIRMAR' ? 0 : vd.valor, destaque: true },
                         ],
@@ -548,7 +548,7 @@ export default function ComissoesPage() {
                 {base ? (
                     <section className={`${CARTAO} mb-4 flex flex-col gap-3 p-4 sm:flex-row sm:items-center`}>
                         <div className="min-w-0 flex-1">
-                            <div className={ROTULO_SECAO}>Base dos agentes · OS particulares e diferenças sem translado</div>
+                            <div className={ROTULO_SECAO}>Base dos agentes · OS particulares e diferenças sem translado e sem serviços de terceiros</div>
                             <div className="mt-1 flex flex-wrap items-baseline gap-x-3">
                                 <b className="text-[22px] tabular-nums">{brl(base.usada)}</b>
                                 {base.corrigida ? <span className={`${SELO} ${S_AVISO}`}>corrigida · sistema {brl(base.sistema)}</span> : <span className={SUB}>{base.qtd_os} OS concluídas no mês</span>}
@@ -886,7 +886,7 @@ export default function ComissoesPage() {
                 >
                     <div className="flex flex-col gap-4">
                         <div className={NOTA}>
-                            <span>Confira as OS (particulares e diferenças que ele abriu, concluídas no mês, sem translado). Se o valor estiver certo, só confirme; se mudar, diga o motivo.</span>
+                            <span>Confira as OS (particulares e diferenças que ele abriu, concluídas no mês, sem translado e sem serviços de terceiros). Se o valor estiver certo, só confirme; se mudar, diga o motivo.</span>
                         </div>
                         <Campo rotulo="Vendas do mês">
                             <input className={CAMPO} inputMode="decimal" value={confVenda.valor} onChange={(e) => setConfVenda({ ...confVenda, valor: e.target.value })} />
@@ -931,6 +931,7 @@ export default function ComissoesPage() {
                                         {o.agente ? <span className={`block ${SUB}`}>{o.agente}</span> : null}
                                     </span>
                                     {o.translado ? <span className={SUB}>translado −{brl(o.translado)}</span> : null}
+                                    {o.terceiros ? <span className={SUB}>terceiros −{brl(o.terceiros)}</span> : null}
                                     <b className="w-28 text-right tabular-nums">{brl(o.valor)}</b>
                                 </div>
                             ))}
