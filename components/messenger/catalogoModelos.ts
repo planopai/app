@@ -23,7 +23,9 @@ export const CATALOGO_MODELOS: Record<string, InfoModelo> = {
     mensalidade_em_aberto: { tema: "pagamento", titulo: "Mensalidade em aberto", desc: "Avisa valor e vencimento e oferece o Pix", campos: ["Nome", "Quem envia", "Contrato", "Valor em aberto", "Vencimento"] },
     link_pagamento_mensalidade: { tema: "pagamento", titulo: "Link de pagamento (Pix)", desc: "Envia o link da mensalidade", campos: ["Nome", "Contrato", "Link do Pix"] },
     pagamento_confirmar_comprovante: { tema: "pagamento", titulo: "Confirmar comprovante", desc: "Pede o comprovante de um pagamento recebido", campos: ["Nome", "Quem envia", "Valor recebido", "Data do pagamento"] },
-    pagamento_confirmado_recibo: { tema: "pagamento", titulo: "Pagamento confirmado", desc: "Confirma o pagamento e oferece o recibo", campos: ["Nome", "Contrato", "Mês"] },
+    // 21/12/2026 (pedido da cobrança): agradece o comprovante sem oferecer recibo; o antigo some quando este estiver aprovado
+    pagamento_comprovante_recebido: { tema: "pagamento", titulo: "Comprovante recebido", desc: "Agradece o comprovante e explica a baixa (link ou boleto)", campos: ["Nome", "Quem envia", "Contrato"] },
+    pagamento_confirmado_recibo: { tema: "pagamento", titulo: "Pagamento confirmado (antigo)", desc: "Versão que oferece o recibo, substituída", campos: ["Nome", "Contrato", "Mês"], oculto: true, substituto: "pagamento_comprovante_recebido" },
     acordo_parcela_lembrete: { tema: "pagamento", titulo: "Parcela do acordo", desc: "Lembra a parcela de um acordo de dívida", campos: ["Nome", "Quem envia", "Valor da parcela", "Vencimento"] },
     lembrete_vence_amanha: { tema: "pagamento", titulo: "Lembrete: vence amanhã", desc: "O lembrete automático, enviado à mão", campos: ["Nome", "Valor", "Vencimento"] },
     lembrete_venceu_ontem: { tema: "pagamento", titulo: "Lembrete: venceu ontem", desc: "O lembrete automático, enviado à mão", campos: ["Nome", "Valor", "Vencimento"] },
