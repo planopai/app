@@ -63,10 +63,18 @@ type DynMat = Record<
         nome?: string;
         categoria_id?: any;
         item_id?: any;
-        tipo?: "item" | "subitem";
+        tipo?: "item" | "subitem" | "extra";
         raw_id?: any;
     }
 >;
+
+/* Extras da assistência (21/12/2026): o que a família pede além do pacote (cadeira, bebedouro, tenda...).
+   Produtos ativos da categoria de estoque ASSISTÊNCIA. Ficam no materiais_json com a chave "extra:<produto_id>";
+   ao salvar o atendimento, a OS da família recebe uma linha por extra (valor do cadastro, ajustável na OS). */
+type ExtraProduto = { id: number; nome: string; valor: number; codigo?: string };
+type ExtraNaOs = { produto_id: number; quantidade: number; valor_unitario: number; valor_final: number; numero_os: string; os_status: string };
+const OS_API = `${ENDPOINT}/os_principal.php`;
+const brl = (v: number) => (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 function makeKey(tipo: "item" | "subitem", id: number | string) {
     return `${tipo}:${String(id)}`;
@@ -109,7 +117,9 @@ export default function MateriaisModal({
     materiais,
     setMateriais,
     setWizardData,
+    atendimentoId,
 }: {
+    atendimentoId?: number | string | null;
     open: boolean;
     setOpen: (b: boolean) => void;
     materiais: MateriaisState;
@@ -127,6 +137,54 @@ export default function MateriaisModal({
     const [catId, setCatId] = useState<string>("");
 
     const mat = (materiais || {}) as any as DynMat;
+
+    // Extras da assistência: lista de produtos (preço do cadastro) e o que já está na OS da família
+    const [extras, setExtras] = useState<ExtraProduto[]>([]);
+    const [extrasNaOs, setExtrasNaOs] = useState<ExtraNaOs[]>([]);
+    const [extrasErro, setExtrasErro] = useState<string | null>(null);
+    useEffect(() => {
+        if (!open) return;
+        const ctrl = new AbortController();
+        (async () => {
+            setExtrasErro(null);
+            try {
+                const qs = new URLSearchParams({ extras_assistencia: "1", _: String(Date.now()) });
+                const idNum = Number(atendimentoId);
+                if (atendimentoId != null && Number.isFinite(idNum) && idNum > 0) qs.set("atendimento_id", String(idNum));
+                const r = await fetch(`${OS_API}?${qs.toString()}`, { credentials: "include", cache: "no-store", signal: ctrl.signal });
+                const j = await r.json().catch(() => null);
+                if (!r.ok || !j || j.erro || j.sucesso === false) throw new Error(j?.msg || "Não foi possível carregar os extras.");
+                setExtras(Array.isArray(j.dados?.produtos) ? j.dados.produtos : []);
+                setExtrasNaOs(Array.isArray(j.dados?.na_os) ? j.dados.na_os : []);
+            } catch (e: any) {
+                if (e?.name === "AbortError") return;
+                setExtras([]);
+                setExtrasNaOs([]);
+                setExtrasErro(e?.message || "Não foi possível carregar os extras.");
+            }
+        })();
+        return () => ctrl.abort();
+    }, [open, atendimentoId]);
+
+    function qtdExtra(id: number) {
+        const st = mat[`extra:${id}`];
+        return st?.checked ? Math.max(0, toInt(st.qtd, 0)) : 0;
+    }
+    function mudarExtra(p: ExtraProduto, qtd: number) {
+        const q = Math.max(0, Math.min(9999, Math.round(qtd)));
+        const key = `extra:${p.id}`;
+        setMateriais((prev) => {
+            const atual = { ...(((prev || {}) as any) as DynMat) };
+            if (q <= 0) delete atual[key];
+            else atual[key] = { checked: true, qtd: q, nome: p.nome, tipo: "extra", raw_id: p.id };
+            return atual as any;
+        });
+    }
+    const totalExtras = useMemo(
+        () => extras.reduce((t, p) => t + qtdExtra(p.id) * (Number(p.valor) || 0), 0),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [extras, mat]
+    );
 
     // carrega árvore ao abrir
     useEffect(() => {
@@ -429,6 +487,66 @@ export default function MateriaisModal({
                         </div>
                     )}
                 </div>
+
+                {/* EXTRAS PEDIDOS PELA FAMÍLIA */}
+                {extras.length > 0 || extrasErro ? (
+                    <div className="rounded-md border p-3 border-[#E3E8F0] dark:border-white/[0.12]">
+                        <div className="flex items-baseline justify-between gap-2">
+                            <div className="text-sm font-semibold">Extras pedidos pela família</div>
+                            {totalExtras > 0 ? <div className="text-sm font-semibold">{brl(totalExtras)}</div> : null}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#5B6478] dark:text-[#AEB9CF]">
+                            Entram na OS da família quando o atendimento for salvo. O valor pode ser ajustado na OS.
+                        </p>
+                        {extrasErro ? <div className="mt-2 text-xs text-[#B42318] dark:text-[#FF9C92]">{extrasErro}</div> : null}
+                        <div className="mt-2 divide-y divide-[#E3E8F0] dark:divide-white/[0.08]">
+                            {extras.map((p) => {
+                                const q = qtdExtra(p.id);
+                                const naOs = extrasNaOs.find((x) => Number(x.produto_id) === Number(p.id));
+                                return (
+                                    <div key={`extra:${p.id}`} className="flex items-center justify-between gap-3 py-2">
+                                        <div className="min-w-0">
+                                            <div className={`text-sm ${q > 0 ? "font-semibold" : ""}`}>{p.nome}</div>
+                                            <div className="text-xs text-[#5B6478] dark:text-[#AEB9CF]">
+                                                {brl(p.valor)} cada
+                                                {naOs ? ` · na OS ${naOs.numero_os}: ${naOs.quantidade} × ${brl(naOs.valor_unitario)}` : ""}
+                                            </div>
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-1">
+                                            <button
+                                                type="button"
+                                                aria-label={`Menos ${p.nome}`}
+                                                className="h-9 w-9 rounded-md border text-lg leading-none disabled:opacity-40 border-[#E3E8F0] dark:border-white/[0.12] hover:bg-[#EEF2F7] dark:hover:bg-white/10"
+                                                disabled={q <= 0}
+                                                onClick={() => mudarExtra(p, q - 1)}
+                                            >
+                                                −
+                                            </button>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                inputMode="numeric"
+                                                aria-label={`Quantidade de ${p.nome}`}
+                                                className="h-9 w-14 rounded-md border px-1 text-center text-sm border-[#E3E8F0] dark:border-white/[0.12] bg-transparent"
+                                                value={q > 0 ? String(q) : ""}
+                                                placeholder="0"
+                                                onChange={(e) => mudarExtra(p, toInt(e.target.value, 0))}
+                                            />
+                                            <button
+                                                type="button"
+                                                aria-label={`Mais ${p.nome}`}
+                                                className="h-9 w-9 rounded-md border text-lg leading-none border-[#E3E8F0] dark:border-white/[0.12] hover:bg-[#EEF2F7] dark:hover:bg-white/10"
+                                                onClick={() => mudarExtra(p, q + 1)}
+                                            >
+                                                +
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                ) : null}
 
                 {/* BOTÕES */}
                 <div className="mt-1 flex justify-end gap-2">

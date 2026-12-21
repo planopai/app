@@ -4704,6 +4704,7 @@ export default function AcompanhamentoPage() {
         materiais={materiais}
         setMateriais={setMateriais}
         setWizardData={setWizardData}
+        atendimentoId={wizardEditing ? wizardRegistroId : null}
       />
       <ArrumacaoModal
         open={arrumacaoOpen}
