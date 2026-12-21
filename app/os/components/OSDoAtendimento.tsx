@@ -109,6 +109,7 @@ function OSComAcoes({ osId, numero, responsavel, onMudou, familia = null }: { os
     const [salvando, setSalvando] = useState(false);
     const [assinar, setAssinar] = useState(false);
     const [concluir, setConcluir] = useState(false);
+    const [lancarPag, setLancarPag] = useState(false);
     const [versao, setVersao] = useState(0);
     const [pedido, setPedido] = useState<{ alvo: string; n: number } | null>(null);
     const [gerandoPdf, setGerandoPdf] = useState(false);
@@ -147,6 +148,8 @@ function OSComAcoes({ osId, numero, responsavel, onMudou, familia = null }: { os
     const saldo = particular && os ? Math.max(0, (Number(os.valor_total) || 0) - (Number(os.recebido) || 0)) : 0;
     const prefeitura = !!os && !particular && String(os.convenio || "").startsWith("PREFEITURA");
     const associadoSemContrato = !!os && !particular && String(os.convenio || "").startsWith("ASSOCIADO") && !os.contrato_numero;
+    // 21/12/2026: OS da família concluída com saldo — quem abriu a OS lança o pagamento recebido e o comprovante
+    const podeLancarPag = particular && (concluida || assinada) && saldo > 0.009 && !!os?.eu_abri;
 
     const info = !os
         ? ""
@@ -220,6 +223,11 @@ function OSComAcoes({ osId, numero, responsavel, onMudou, familia = null }: { os
                                 <IconeCheck /> Concluir venda
                             </button>
                         ) : null}
+                        {podeLancarPag ? (
+                            <button type="button" className={BTN_PRI} onClick={() => setLancarPag(true)}>
+                                Lançar pagamento e comprovante
+                            </button>
+                        ) : null}
                         {concluida ? (
                             <button type="button" className={BTN_PRI} disabled={associadoSemContrato} onClick={() => setAssinar(true)}>
                                 {particular && saldo > 0 ? "Colher assinatura (nota promissória)" : "Colher assinatura"}
@@ -236,6 +244,18 @@ function OSComAcoes({ osId, numero, responsavel, onMudou, familia = null }: { os
                     onFechar={() => setConcluir(false)}
                     onConcluido={(m) => {
                         setConcluir(false);
+                        setMsg(m);
+                        atualizar();
+                    }}
+                />
+            ) : null}
+            {lancarPag && os ? (
+                <ConcluirVendaModal
+                    os={os}
+                    modo="lancar"
+                    onFechar={() => setLancarPag(false)}
+                    onConcluido={(m) => {
+                        setLancarPag(false);
                         setMsg(m);
                         atualizar();
                     }}
@@ -639,113 +659,69 @@ const COMPROVANTE_MAX = 15 * 1024 * 1024;
 type LinhaPagamento = { forma: string; valor: string; parcelas: number; arquivo: File | null; nsu?: string; bandeira?: string; maquina?: string; cheque_numero?: string; cheque_bom_para?: string; cheque_banco?: string; conta_chave?: string };
 const EH_CARTAO = (f: string) => f === "CARTAO_DEBITO" || f === "CARTAO_CREDITO";
 
-/**
- * Concluir venda: fecha a OS (valores travados, vai para o financeiro). Pagamento do momento opcional, em uma ou mais formas,
- * com parcelas no cartão de crédito e o comprovante de cada forma (menos dinheiro). Vale também para a outra OS do atendimento.
- */
-export function ConcluirVendaModal({
-    os,
-    familia = null,
-    onFechar,
-    onConcluido,
-    modo = "concluir",
-}: {
-    os: any;
-    /** Concluindo pela aba do convênio: os pagamentos vão para a OS da família (aberta) deste atendimento. */
-    familia?: { id: number; numero: string; total: number } | null;
-    onFechar: () => void;
-    onConcluido: (msg: string) => void;
-    /** 21/12/2026: "lancar" = OS já concluída: quem abriu lança o pagamento recebido com o comprovante (Minhas OS). */
-    modo?: "concluir" | "lancar";
-}) {
-    const lancar = modo === "lancar";
-    const particular = os?.natureza === "PARTICULAR";
-    const recebePagamento = particular || !!familia;
-    const total = familia ? Number(familia.total) || 0 : Math.max(0, (Number(os?.valor_total) || 0) - (Number(os?.recebido) || 0));
-    // Lançar pagamento: já abre com uma linha (valor = saldo), com o campo do comprovante à vista.
-    const [linhas, setLinhas] = useState<LinhaPagamento[]>(() =>
-        lancar ? [{ forma: "PIX", valor: total ? total.toFixed(2).replace(".", ",") : "", parcelas: 1, arquivo: null }] : [],
-    );
-    const [erro, setErro] = useState("");
-    const [salvando, setSalvando] = useState(false);
+export type { LinhaPagamento };
 
+/** Confere as linhas de pagamento (mesmas regras do Concluir venda). Devolve o problema ou "". */
+export function problemaPagamentos(linhas: LinhaPagamento[], total: number, exigeLinha = false): string {
     const pago = linhas.reduce((a, l) => a + num(l.valor), 0);
-    const saldo = Math.max(0, Math.round((total - pago) * 100) / 100);
-    const mudar = (i: number, d: Partial<LinhaPagamento>) => setLinhas((ls) => ls.map((l, k) => (k === i ? { ...l, ...d } : l)));
-    const problema = (() => {
-        for (const [i, l] of linhas.entries()) {
-            if (!(num(l.valor) > 0)) return `Pagamento ${i + 1}: informe o valor.`;
-            if (!SEM_COMPROVANTE.includes(l.forma) && !l.arquivo) return `Pagamento ${i + 1} (${ROTULO_FORMA[l.forma]}): anexe a foto do comprovante.`;
-            if (EH_CARTAO(l.forma) && !(l.nsu || "").replace(/\D/g, "")) return `Pagamento ${i + 1} (${ROTULO_FORMA[l.forma]}): informe o NSU do comprovante.`;
-            if (EH_CARTAO(l.forma) && !l.bandeira) return `Pagamento ${i + 1} (${ROTULO_FORMA[l.forma]}): escolha a bandeira.`;
-            if (l.forma === "CHEQUE" && (!(l.cheque_numero || "").trim() || !l.cheque_bom_para)) return `Pagamento ${i + 1} (cheque): informe o número e o bom para.`;
-        }
-        if (pago > total + 0.009) return `Os pagamentos somam ${brl(pago)}, mais que o ${lancar ? "saldo a receber" : "total"} (${brl(total)}).`;
-        if (lancar && !linhas.length) return "Informe o pagamento recebido.";
-        return "";
-    })();
+    for (const [i, l] of linhas.entries()) {
+        if (!(num(l.valor) > 0)) return `Pagamento ${i + 1}: informe o valor.`;
+        if (!SEM_COMPROVANTE.includes(l.forma) && !l.arquivo) return `Pagamento ${i + 1} (${ROTULO_FORMA[l.forma]}): anexe a foto do comprovante.`;
+        if (EH_CARTAO(l.forma) && !(l.nsu || "").replace(/\D/g, "")) return `Pagamento ${i + 1} (${ROTULO_FORMA[l.forma]}): informe o NSU do comprovante.`;
+        if (EH_CARTAO(l.forma) && !l.bandeira) return `Pagamento ${i + 1} (${ROTULO_FORMA[l.forma]}): escolha a bandeira.`;
+        if (l.forma === "CHEQUE" && (!(l.cheque_numero || "").trim() || !l.cheque_bom_para)) return `Pagamento ${i + 1} (cheque): informe o número e o bom para.`;
+    }
+    if (pago > total + 0.009) return `Os pagamentos somam ${brl(pago)}, mais que o ${exigeLinha ? "saldo a receber" : "total"} (${brl(total)}).`;
+    if (exigeLinha && !linhas.length) return "Informe o pagamento recebido.";
+    return "";
+}
 
+/** Coloca no FormData o JSON "pagamentos" e os comprovante_<i> (Concluir venda / Lançar pagamento). */
+export function anexarPagamentosAoForm(fd: FormData, linhas: LinhaPagamento[]) {
+    fd.append(
+        "pagamentos",
+        JSON.stringify(
+            linhas.map((l) => ({
+                forma: l.forma,
+                valor: num(l.valor),
+                parcelas: l.forma === "CARTAO_CREDITO" ? l.parcelas : null,
+                ...(EH_CARTAO(l.forma) ? { nsu: l.nsu || "", bandeira: l.bandeira || "", maquina: l.maquina || "424" } : {}),
+                ...(l.forma === "PIX" || l.forma === "TRANSFERENCIA" ? { conta_chave: l.conta_chave || "ITAU" } : {}),
+                ...(l.forma === "CHEQUE" ? { cheque_numero: l.cheque_numero || "", cheque_bom_para: l.cheque_bom_para || "", cheque_banco: l.cheque_banco || "" } : {}),
+            })),
+        ),
+    );
+    linhas.forEach((l, i) => l.arquivo && fd.append(`comprovante_${i}`, l.arquivo, l.arquivo.name || `comprovante_${i}.jpg`));
+}
+
+/** As linhas de pagamento (valor, forma, parcelas, conta, NSU, cheque e comprovante) — Concluir venda e o novo pedido de coroa. */
+export function EditorPagamentos({
+    linhas,
+    setLinhas,
+    total,
+    onErro,
+}: {
+    linhas: LinhaPagamento[];
+    setLinhas: React.Dispatch<React.SetStateAction<LinhaPagamento[]>>;
+    total: number;
+    onErro: (m: string) => void;
+}) {
+    const mudar = (i: number, d: Partial<LinhaPagamento>) => setLinhas((ls) => ls.map((l, k) => (k === i ? { ...l, ...d } : l)));
     const escolherArquivo = (i: number, file: File | null) => {
         if (!file) return mudar(i, { arquivo: null });
         if (!/^image\//.test(file.type) && file.type !== "application/pdf") {
-            setErro("O comprovante deve ser uma foto ou PDF.");
+            onErro("O comprovante deve ser uma foto ou PDF.");
             return;
         }
         if (file.size > COMPROVANTE_MAX) {
-            setErro("O comprovante deve ter no máximo 15 MB.");
+            onErro("O comprovante deve ter no máximo 15 MB.");
             return;
         }
-        setErro("");
+        onErro("");
         mudar(i, { arquivo: file });
     };
 
-    const enviar = async () => {
-        if (salvando || problema) return;
-        setSalvando(true);
-        setErro("");
-        try {
-            const fd = new FormData();
-            fd.append(lancar ? "agente_lancar_pagamento" : "concluir", "1");
-            fd.append("os_id", String(os.id));
-            if (!lancar) fd.append("concluir_juntas", "1");
-            fd.append(
-                "pagamentos",
-                JSON.stringify(
-                    linhas.map((l) => ({
-                        forma: l.forma,
-                        valor: num(l.valor),
-                        parcelas: l.forma === "CARTAO_CREDITO" ? l.parcelas : null,
-                        ...(EH_CARTAO(l.forma) ? { nsu: l.nsu || "", bandeira: l.bandeira || "", maquina: l.maquina || "424" } : {}),
-                        ...(l.forma === "PIX" || l.forma === "TRANSFERENCIA" ? { conta_chave: l.conta_chave || "ITAU" } : {}),
-                        ...(l.forma === "CHEQUE" ? { cheque_numero: l.cheque_numero || "", cheque_bom_para: l.cheque_bom_para || "", cheque_banco: l.cheque_banco || "" } : {}),
-                    })),
-                ),
-            );
-            linhas.forEach((l, i) => l.arquivo && fd.append(`comprovante_${i}`, l.arquivo, l.arquivo.name || `comprovante_${i}.jpg`));
-            const r = await apiJson(OS_API, { method: "POST", body: fd });
-            onConcluido(r?.msg || (lancar ? "Pagamento lançado." : "Venda concluída."));
-        } catch (e: any) {
-            setErro(e?.message || (lancar ? "Não foi possível lançar o pagamento." : "Não foi possível concluir a venda."));
-        } finally {
-            setSalvando(false);
-        }
-    };
-
-    const rotulo = "text-[11px] font-extrabold uppercase tracking-wider text-[#6B7488] dark:text-[#AEB9CF]";
     return (
-        <ModalSimples
-            titulo={lancar ? "Lançar pagamento recebido" : "Concluir venda"}
-            sub={lancar ? `OS ${os.numero_os} · a receber ${brl(total)}` : `OS ${os.numero_os} · vale também para a outra OS aberta deste atendimento`}
-            onFechar={onFechar}
-        >
-            {erro && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</div>}
-            {recebePagamento ? (
-                <>
-                    <div className="mb-3 flex items-center justify-between border-b border-[#E1E5EC] pb-2 dark:border-white/[0.12]">
-                        <span className="text-[#6B7488] dark:text-[#AEB9CF]">{lancar ? "A receber" : "Total"}{familia ? ` · OS ${familia.numero}` : ""}</span>
-                        <b className="text-lg">{brl(total)}</b>
-                    </div>
-                    <div className={`${rotulo} mb-2`}>{lancar ? "Pagamento recebido" : "Pagamento agora (opcional)"}</div>
                     <div className="flex flex-col gap-3">
                         {linhas.map((l, i) => (
                             <div key={i} className="rounded-xl border border-[#E1E5EC] p-2.5 dark:border-white/[0.12]">
@@ -817,6 +793,78 @@ export function ConcluirVendaModal({
                             + {linhas.length ? "Outra forma de pagamento" : "Lançar pagamento"}
                         </button>
                     </div>
+    );
+}
+
+/**
+ * Concluir venda: fecha a OS (valores travados, vai para o financeiro). Pagamento do momento opcional, em uma ou mais formas,
+ * com parcelas no cartão de crédito e o comprovante de cada forma (menos dinheiro). Vale também para a outra OS do atendimento.
+ */
+export function ConcluirVendaModal({
+    os,
+    familia = null,
+    onFechar,
+    onConcluido,
+    modo = "concluir",
+}: {
+    os: any;
+    /** Concluindo pela aba do convênio: os pagamentos vão para a OS da família (aberta) deste atendimento. */
+    familia?: { id: number; numero: string; total: number } | null;
+    onFechar: () => void;
+    onConcluido: (msg: string) => void;
+    /** 21/12/2026: "lancar" = OS já concluída: quem abriu lança o pagamento recebido com o comprovante (Minhas OS). */
+    modo?: "concluir" | "lancar";
+}) {
+    const lancar = modo === "lancar";
+    const particular = os?.natureza === "PARTICULAR";
+    const recebePagamento = particular || !!familia;
+    const total = familia ? Number(familia.total) || 0 : Math.max(0, (Number(os?.valor_total) || 0) - (Number(os?.recebido) || 0));
+    // Lançar pagamento: já abre com uma linha (valor = saldo), com o campo do comprovante à vista.
+    const [linhas, setLinhas] = useState<LinhaPagamento[]>(() =>
+        lancar ? [{ forma: "PIX", valor: total ? total.toFixed(2).replace(".", ",") : "", parcelas: 1, arquivo: null }] : [],
+    );
+    const [erro, setErro] = useState("");
+    const [salvando, setSalvando] = useState(false);
+
+    const pago = linhas.reduce((a, l) => a + num(l.valor), 0);
+    const saldo = Math.max(0, Math.round((total - pago) * 100) / 100);
+    const problema = problemaPagamentos(linhas, total, lancar);
+
+    const enviar = async () => {
+        if (salvando || problema) return;
+        setSalvando(true);
+        setErro("");
+        try {
+            const fd = new FormData();
+            fd.append(lancar ? "agente_lancar_pagamento" : "concluir", "1");
+            fd.append("os_id", String(os.id));
+            if (!lancar) fd.append("concluir_juntas", "1");
+            anexarPagamentosAoForm(fd, linhas);
+            const r = await apiJson(OS_API, { method: "POST", body: fd });
+            onConcluido(r?.msg || (lancar ? "Pagamento lançado." : "Venda concluída."));
+        } catch (e: any) {
+            setErro(e?.message || (lancar ? "Não foi possível lançar o pagamento." : "Não foi possível concluir a venda."));
+        } finally {
+            setSalvando(false);
+        }
+    };
+
+    const rotulo = "text-[11px] font-extrabold uppercase tracking-wider text-[#6B7488] dark:text-[#AEB9CF]";
+    return (
+        <ModalSimples
+            titulo={lancar ? "Lançar pagamento recebido" : "Concluir venda"}
+            sub={lancar ? `OS ${os.numero_os} · a receber ${brl(total)}` : `OS ${os.numero_os} · vale também para a outra OS aberta deste atendimento`}
+            onFechar={onFechar}
+        >
+            {erro && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</div>}
+            {recebePagamento ? (
+                <>
+                    <div className="mb-3 flex items-center justify-between border-b border-[#E1E5EC] pb-2 dark:border-white/[0.12]">
+                        <span className="text-[#6B7488] dark:text-[#AEB9CF]">{lancar ? "A receber" : "Total"}{familia ? ` · OS ${familia.numero}` : ""}</span>
+                        <b className="text-lg">{brl(total)}</b>
+                    </div>
+                    <div className={`${rotulo} mb-2`}>{lancar ? "Pagamento recebido" : "Pagamento agora (opcional)"}</div>
+                    <EditorPagamentos linhas={linhas} setLinhas={setLinhas} total={total} onErro={setErro} />
                     <div className="mt-3 flex justify-between text-sm"><span className="text-[#6B7488] dark:text-[#AEB9CF]">{lancar ? "Lançando agora" : "Pago agora"}</span><b>{brl(pago)}</b></div>
                     <div className={`mt-2 rounded-xl p-3 text-sm ${saldo > 0 ? "bg-[#FCF3CC] text-[#313C55] dark:bg-[#F2CB3F]/15 dark:text-white" : "bg-[#EEF5D6] text-[#313C55] dark:bg-[#B3CE52]/15 dark:text-white"}`}>
                         {lancar
@@ -839,6 +887,34 @@ export function ConcluirVendaModal({
             </div>
         </ModalSimples>
     );
+}
+
+/** 21/12/2026: "Lançar pagamento e comprovante" direto (sem abrir a OS) — pedido de coroa. Carrega a OS e abre o lançamento. */
+export function LancarPagamentoOS({ osId, onFechar, onFeito }: { osId: number; onFechar: () => void; onFeito: (msg: string) => void }) {
+    const [os, setOs] = useState<any>(null);
+    const [erro, setErro] = useState("");
+    useEffect(() => {
+        let vivo = true;
+        osGet("listar", { os_id: osId })
+            .then((r: any) => {
+                if (!vivo) return;
+                if (!r?.dados?.os) throw new Error("O servidor não devolveu os dados desta OS.");
+                setOs(r.dados.os);
+            })
+            .catch((e: any) => vivo && setErro(e?.message || "Não foi possível abrir a OS."));
+        return () => {
+            vivo = false;
+        };
+    }, [osId]);
+    if (erro) {
+        return (
+            <ModalSimples titulo="Lançar pagamento recebido" onFechar={onFechar}>
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</div>
+            </ModalSimples>
+        );
+    }
+    if (!os) return null;
+    return <ConcluirVendaModal os={os} modo="lancar" onFechar={onFechar} onConcluido={onFeito} />;
 }
 
 /** A OS sozinha (pelo id), por cima da tela — usada pelo pedido de coroa (venda direta) e pela Minhas OS. */

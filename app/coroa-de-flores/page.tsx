@@ -29,7 +29,8 @@ import * as React from "react";
 import BotoesReciboLoja from "./BotoesReciboLoja";
 import { createPortal } from "react-dom";
 import { useOpcoesConvenio } from "@/app/acompanhamento/components/OsAtendimento";
-import { JanelaOSPorId } from "@/app/os/components/OSDoAtendimento";
+import { valorDigitado } from "@/app/os/components/apiOS";
+import { JanelaOSPorId, EditorPagamentos, LancarPagamentoOS, anexarPagamentosAoForm, problemaPagamentos, type LinhaPagamento } from "@/app/os/components/OSDoAtendimento";
 import { BotaoCancelarPedidoCoroa } from "@/components/correcoes/CancelarPedidoCoroa";
 import { BotaoCorrecoesPedidoCoroa } from "@/components/correcoes/CorrecoesPedidoCoroa";
 import { FaixaAtualizando, gravarCacheTela, lerCacheTela, travaToques } from "@/lib/cacheTela";
@@ -107,6 +108,28 @@ async function osDaCoroa(pedidoId: number): Promise<{ id: number; numero: string
     const json = await res.json().catch(() => null);
     if (!res.ok || json?.erro || json?.sucesso === false || !json?.dados?.os?.id) throw new Error(json?.msg || `Falha ao abrir a OS (${res.status}).`);
     return { id: Number(json.dados.os.id), numero: String(json.dados.os.numero_os || "") };
+}
+
+/** 21/12/2026: novo pedido com o pagamento já lançado — conclui a venda da OS Cor com as formas e os comprovantes. */
+async function concluirVendaCoroa(osId: number, linhas: LinhaPagamento[]): Promise<string> {
+    const fd = new FormData();
+    fd.append("concluir", "1");
+    fd.append("os_id", String(osId));
+    fd.append("concluir_juntas", "1");
+    anexarPagamentosAoForm(fd, linhas);
+    const res = await fetch(OS_API, { method: "POST", credentials: "include", cache: "no-store", body: fd });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.erro || json?.sucesso === false) throw new Error(json?.msg || `Falha ao concluir a venda (${res.status}).`);
+    return String(json?.msg || "Venda concluída.");
+}
+
+/** 21/12/2026: situação da OS Cor do pedido (só leitura; não cria a OS) — para o "Lançar pagamento e comprovante" no Ver. */
+type SituacaoOSCoroa = { id: number; numero_os: string; status: string; valor_total: number; recebido: number; saldo: number; eu_abri: boolean } | null;
+async function situacaoOSDaCoroa(pedidoId: number): Promise<SituacaoOSCoroa> {
+    const res = await fetch(`${OS_API}?os_da_coroa_situacao=1&coroa_pedido_id=${pedidoId}&_=${Date.now()}`, { credentials: "include", cache: "no-store" });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.erro || json?.sucesso === false) return null;
+    return json?.dados?.os ?? null;
 }
 
 /* =========================================================
@@ -2362,6 +2385,10 @@ export default function Page() {
     const [quantidadeTexto, setQuantidadeTexto] = React.useState("1");
     const [newItems, setNewItems] = React.useState<NovoCoroaItem[]>([criarNovoCoroaItem()]);
     const [newComprovante, setNewComprovante] = React.useState<File | null>(null);
+    /** 21/12/2026: pagamento opcional já no novo pedido (mesmos campos do Concluir venda). */
+    const [newPagamentos, setNewPagamentos] = React.useState<LinhaPagamento[]>([]);
+    const [lancarPagOs, setLancarPagOs] = React.useState<number | null>(null);
+    const [situacaoOs, setSituacaoOs] = React.useState<SituacaoOSCoroa>(null);
     /** OS de coroa aberta por cima da tela (Concluir venda). Pedido antigo (sem OS): volta o anexo de comprovante de antes. */
     const [osCoroaAberta, setOsCoroaAberta] = React.useState<{ id: number; numero: string } | null>(null);
     const [osCoroaErro, setOsCoroaErro] = React.useState<string | null>(null);
@@ -2379,6 +2406,7 @@ export default function Page() {
     const opcoesConvenio = useOpcoesConvenio(newOpen);
     const prefeiturasCoroa = opcoesConvenio.convenios.filter((c) => c.tipo === "PREFEITURA" && c.tem_pacote_coroa);
     const newAutorizada = !!newConvenioId && newCoroaAut === "Sim";
+    const totalNovoPedido = newItems.reduce((t, it) => t + (Number(it.produto?.valor) || 0), 0);
     const [newForm, setNewForm] = React.useState({
         solicitante: "",
         telefone: "",
@@ -2409,6 +2437,7 @@ export default function Page() {
         setQuantidadeTexto("1");
         setNewItems([criarNovoCoroaItem()]);
         setNewComprovante(null);
+        setNewPagamentos([]);
         setNewConvenioId("");
         setNewCoroaAut("");
         setNewAtendimentoSelecionado("");
@@ -2499,6 +2528,13 @@ export default function Page() {
             return;
         }
 
+        const pagamentosAgora = newAutorizada ? [] : newPagamentos;
+        const problemaPag = pagamentosAgora.length ? problemaPagamentos(pagamentosAgora, totalNovoPedido) : "";
+        if (problemaPag) {
+            setNewError(problemaPag);
+            return;
+        }
+
         // Prioriza o atendimento explicitamente selecionado. Se o usuário
         // digitou o falecido manualmente, mantém o fallback por nome para
         // preservar a compatibilidade do fluxo anterior.
@@ -2584,16 +2620,24 @@ export default function Page() {
                 window.alert(erroPush);
             }
             if (avisoOS) window.alert(avisoOS);
-            // Venda direta: abre a OS de coroa para concluir a venda (formas de pagamento, parcelas e comprovante).
-            // Se o servidor não criar a OS, avisa na hora (antes o erro ficava escondido no detalhe do pedido).
+            // Venda direta: cria a OS de coroa. Com o pagamento informado no pedido, já conclui a venda com os comprovantes.
+            // Sem pagamento (21/12/2026): a OS não abre mais sozinha — o pagamento é lançado depois pelo Ver do pedido.
             if (!newAutorizada && json?.id) {
                 setOsCoroaErro(null);
+                let osCriada: { id: number; numero: string } | null = null;
                 try {
-                    setOsCoroaAberta(await osDaCoroa(Number(json.id)));
+                    osCriada = await osDaCoroa(Number(json.id));
                 } catch (osErr: any) {
                     const motivo = osErr?.message || "erro desconhecido";
                     setOsCoroaErro(motivo);
                     window.alert(`O pedido foi salvo, mas a OS da coroa não foi criada: ${motivo}. Avise o financeiro.`);
+                }
+                if (osCriada && pagamentosAgora.length) {
+                    try {
+                        await concluirVendaCoroa(osCriada.id, pagamentosAgora);
+                    } catch (pagErr: any) {
+                        window.alert(`O pedido foi salvo, mas a venda não foi concluída: ${pagErr?.message || "erro desconhecido"}. Abra o pedido em Ver › Concluir venda.`);
+                    }
                 }
             }
         } catch (e: any) {
@@ -2615,6 +2659,19 @@ export default function Page() {
     const manualDetailAbortRef = React.useRef<AbortController | null>(null);
     // Coroa aberta no detalhe/ações (coroas_itens.id). O servidor devolve o pedido inteiro.
     const manualItemIdRef = React.useRef<number | null>(null);
+    // 21/12/2026: situação da OS do pedido aberto no Ver (botão "Lançar pagamento e comprovante" para quem abriu a OS)
+    const manualDetailId = manualDetail?.id ? Number(manualDetail.id) : 0;
+    const manualDetailOnline = manualDetail ? pedidoEhOnline(manualDetail) : false;
+    const manualDetailVersao = `${manualDetail?.status_pagamento ?? ""}|${manualDetail?.comprovante_url ?? ""}`;
+    React.useEffect(() => {
+        setSituacaoOs(null);
+        if (!manualDetailId || manualDetailOnline) return;
+        let vivo = true;
+        situacaoOSDaCoroa(manualDetailId).then((o) => vivo && setSituacaoOs(o)).catch(() => undefined);
+        return () => {
+            vivo = false;
+        };
+    }, [manualDetailId, manualDetailOnline, manualDetailVersao, lancarPagOs, osCoroaAberta]);
 
     const [finalizarOpen, setFinalizarOpen] = React.useState(false);
     const [cameraFinalizacaoAberta, setCameraFinalizacaoAberta] = React.useState(false);
@@ -3363,6 +3420,19 @@ export default function Page() {
 
     return (
         <>
+            {lancarPagOs ? (
+                <LancarPagamentoOS
+                    osId={lancarPagOs}
+                    onFechar={() => setLancarPagOs(null)}
+                    onFeito={(m) => {
+                        setLancarPagOs(null);
+                        setConfeccaoRefreshToken((v) => v + 1);
+                        const pedido = manualDetail?.id;
+                        if (pedido) void carregarManualDetail(Number(pedido), true);
+                        window.alert(m);
+                    }}
+                />
+            ) : null}
             {osCoroaAberta ? (
                 <JanelaOSPorId
                     osId={osCoroaAberta.id}
@@ -4509,8 +4579,26 @@ export default function Page() {
                                     </div>
 
                                     {!newAutorizada && (
-                                        <div className="sm:col-span-2 rounded-md border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-                                            Pagamento: depois de salvar, a OS do pedido abre para <b>Concluir venda</b> — formas de pagamento, parcelas e a foto do comprovante.
+                                        <div className="sm:col-span-2 rounded-xl border-2 border-[#F2CB3F] bg-[#FFFDF3] p-3 text-[#313C55] dark:bg-[#F2CB3F]/10 dark:text-white">
+                                            <div className="flex items-baseline justify-between gap-2">
+                                                <span className="text-sm font-extrabold">Pagamento (opcional)</span>
+                                                <span className="text-sm font-extrabold">Total {totalNovoPedido.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span>
+                                            </div>
+                                            <p className="mb-2 text-xs text-[#5B6478] dark:text-[#AEB9CF]">
+                                                Se a família já pagou, lance aqui. Se não, crie o pedido e lance depois pelo <b>Ver</b>.
+                                            </p>
+                                            <EditorPagamentos linhas={newPagamentos} setLinhas={setNewPagamentos} total={totalNovoPedido} onErro={(m) => setNewError(m || null)} />
+                                            {newPagamentos.length ? (() => {
+                                                const pago = newPagamentos.reduce((t, l) => t + valorDigitado(l.valor), 0);
+                                                const falta = Math.max(0, Math.round((totalNovoPedido - pago) * 100) / 100);
+                                                return (
+                                                    <div className={`mt-2 rounded-lg p-2.5 text-xs ${falta > 0 ? "bg-[#FCF3CC] dark:bg-[#F2CB3F]/15" : "bg-[#EEF5D6] dark:bg-[#B3CE52]/15"}`}>
+                                                        {falta > 0
+                                                            ? <>A venda sai concluída com <b>{falta.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} a receber</b>.</>
+                                                            : <>Pagamento cobre o total: a venda já sai <b>concluída e quitada</b>.</>}
+                                                    </div>
+                                                );
+                                            })() : null}
                                         </div>
                                     )}
 
@@ -4549,7 +4637,7 @@ export default function Page() {
                                         Cancelar
                                     </button>
                                     <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={newSaving}>
-                                        {newSaving ? "Salvando..." : "Criar Pedido"}
+                                        {newSaving ? "Salvando..." : !newAutorizada && newPagamentos.length ? "Criar pedido e concluir venda" : "Criar Pedido"}
                                     </button>
                                 </div>
                             </form>
@@ -5184,6 +5272,11 @@ export default function Page() {
                                                     <span className={`inline-flex rounded-full border px-2 py-1 text-xs ${pagamentoAutomaticoClass(manualDetail)}`}>
                                                         {pagamentoAutomaticoManual(manualDetail)}
                                                     </span>
+                                                    {situacaoOs && situacaoOs.status === "FECHADA" && situacaoOs.saldo > 0.009 ? (
+                                                        <div className="mt-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                                                            A receber {situacaoOs.saldo.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} · OS {situacaoOs.numero_os}
+                                                        </div>
+                                                    ) : null}
                                                     {formaPagamentoCoroa(manualDetail) && (
                                                         <div className="mt-1 text-xs text-muted-foreground">Forma: {formaPagamentoCoroa(manualDetail)}</div>
                                                     )}
@@ -5195,11 +5288,25 @@ export default function Page() {
                                                         <BotoesReciboLoja pedidoLojaId={manualDetail.origem_externa_id} />
                                                     ) : (
                                                         <div className="flex flex-col gap-2">
+                                                            {situacaoOs && situacaoOs.status === "FECHADA" && situacaoOs.saldo > 0.009 && situacaoOs.eu_abri ? (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={manualActionLoading}
+                                                                    onClick={() => setLancarPagOs(situacaoOs.id)}
+                                                                    className="inline-flex min-h-10 items-center justify-center rounded-md bg-[#F2CB3F] px-4 py-2 text-sm font-bold text-[#313C55] hover:bg-[#E4BC30] disabled:opacity-50"
+                                                                >
+                                                                    Lançar pagamento e comprovante
+                                                                </button>
+                                                            ) : null}
                                                             <button
                                                                 type="button"
                                                                 disabled={manualActionLoading}
                                                                 onClick={() => void abrirOSDaCoroa(Number(manualDetail.id))}
-                                                                className="inline-flex h-10 items-center justify-center rounded-md bg-[#F2CB3F] px-4 text-sm font-bold text-[#313C55] hover:bg-[#E4BC30] disabled:opacity-50"
+                                                                className={
+                                                                    situacaoOs && situacaoOs.status === "FECHADA" && situacaoOs.saldo > 0.009 && situacaoOs.eu_abri
+                                                                        ? "inline-flex h-10 items-center justify-center rounded-md border bg-background px-4 text-sm font-bold text-[#313C55] hover:bg-muted disabled:opacity-50 dark:text-white"
+                                                                        : "inline-flex h-10 items-center justify-center rounded-md bg-[#F2CB3F] px-4 text-sm font-bold text-[#313C55] hover:bg-[#E4BC30] disabled:opacity-50"
+                                                                }
                                                             >
                                                                 {manualDetail.status_pagamento === "pago" ? "Ver OS" : "Concluir venda"}
                                                             </button>
