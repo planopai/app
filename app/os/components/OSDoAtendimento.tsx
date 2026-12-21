@@ -648,17 +648,24 @@ export function ConcluirVendaModal({
     familia = null,
     onFechar,
     onConcluido,
+    modo = "concluir",
 }: {
     os: any;
     /** Concluindo pela aba do convênio: os pagamentos vão para a OS da família (aberta) deste atendimento. */
     familia?: { id: number; numero: string; total: number } | null;
     onFechar: () => void;
     onConcluido: (msg: string) => void;
+    /** 21/12/2026: "lancar" = OS já concluída: quem abriu lança o pagamento recebido com o comprovante (Minhas OS). */
+    modo?: "concluir" | "lancar";
 }) {
+    const lancar = modo === "lancar";
     const particular = os?.natureza === "PARTICULAR";
     const recebePagamento = particular || !!familia;
     const total = familia ? Number(familia.total) || 0 : Math.max(0, (Number(os?.valor_total) || 0) - (Number(os?.recebido) || 0));
-    const [linhas, setLinhas] = useState<LinhaPagamento[]>([]);
+    // Lançar pagamento: já abre com uma linha (valor = saldo), com o campo do comprovante à vista.
+    const [linhas, setLinhas] = useState<LinhaPagamento[]>(() =>
+        lancar ? [{ forma: "PIX", valor: total ? total.toFixed(2).replace(".", ",") : "", parcelas: 1, arquivo: null }] : [],
+    );
     const [erro, setErro] = useState("");
     const [salvando, setSalvando] = useState(false);
 
@@ -673,7 +680,8 @@ export function ConcluirVendaModal({
             if (EH_CARTAO(l.forma) && !l.bandeira) return `Pagamento ${i + 1} (${ROTULO_FORMA[l.forma]}): escolha a bandeira.`;
             if (l.forma === "CHEQUE" && (!(l.cheque_numero || "").trim() || !l.cheque_bom_para)) return `Pagamento ${i + 1} (cheque): informe o número e o bom para.`;
         }
-        if (pago > total + 0.009) return `Os pagamentos somam ${brl(pago)}, mais que o total (${brl(total)}).`;
+        if (pago > total + 0.009) return `Os pagamentos somam ${brl(pago)}, mais que o ${lancar ? "saldo a receber" : "total"} (${brl(total)}).`;
+        if (lancar && !linhas.length) return "Informe o pagamento recebido.";
         return "";
     })();
 
@@ -697,9 +705,9 @@ export function ConcluirVendaModal({
         setErro("");
         try {
             const fd = new FormData();
-            fd.append("concluir", "1");
+            fd.append(lancar ? "agente_lancar_pagamento" : "concluir", "1");
             fd.append("os_id", String(os.id));
-            fd.append("concluir_juntas", "1");
+            if (!lancar) fd.append("concluir_juntas", "1");
             fd.append(
                 "pagamentos",
                 JSON.stringify(
@@ -715,9 +723,9 @@ export function ConcluirVendaModal({
             );
             linhas.forEach((l, i) => l.arquivo && fd.append(`comprovante_${i}`, l.arquivo, l.arquivo.name || `comprovante_${i}.jpg`));
             const r = await apiJson(OS_API, { method: "POST", body: fd });
-            onConcluido(r?.msg || "Venda concluída.");
+            onConcluido(r?.msg || (lancar ? "Pagamento lançado." : "Venda concluída."));
         } catch (e: any) {
-            setErro(e?.message || "Não foi possível concluir a venda.");
+            setErro(e?.message || (lancar ? "Não foi possível lançar o pagamento." : "Não foi possível concluir a venda."));
         } finally {
             setSalvando(false);
         }
@@ -725,15 +733,19 @@ export function ConcluirVendaModal({
 
     const rotulo = "text-[11px] font-extrabold uppercase tracking-wider text-[#6B7488] dark:text-[#AEB9CF]";
     return (
-        <ModalSimples titulo="Concluir venda" sub={`OS ${os.numero_os} · vale também para a outra OS aberta deste atendimento`} onFechar={onFechar}>
+        <ModalSimples
+            titulo={lancar ? "Lançar pagamento recebido" : "Concluir venda"}
+            sub={lancar ? `OS ${os.numero_os} · a receber ${brl(total)}` : `OS ${os.numero_os} · vale também para a outra OS aberta deste atendimento`}
+            onFechar={onFechar}
+        >
             {erro && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</div>}
             {recebePagamento ? (
                 <>
                     <div className="mb-3 flex items-center justify-between border-b border-[#E1E5EC] pb-2 dark:border-white/[0.12]">
-                        <span className="text-[#6B7488] dark:text-[#AEB9CF]">Total{familia ? ` · OS ${familia.numero}` : ""}</span>
+                        <span className="text-[#6B7488] dark:text-[#AEB9CF]">{lancar ? "A receber" : "Total"}{familia ? ` · OS ${familia.numero}` : ""}</span>
                         <b className="text-lg">{brl(total)}</b>
                     </div>
-                    <div className={`${rotulo} mb-2`}>Pagamento agora (opcional)</div>
+                    <div className={`${rotulo} mb-2`}>{lancar ? "Pagamento recebido" : "Pagamento agora (opcional)"}</div>
                     <div className="flex flex-col gap-3">
                         {linhas.map((l, i) => (
                             <div key={i} className="rounded-xl border border-[#E1E5EC] p-2.5 dark:border-white/[0.12]">
@@ -805,20 +817,24 @@ export function ConcluirVendaModal({
                             + {linhas.length ? "Outra forma de pagamento" : "Lançar pagamento"}
                         </button>
                     </div>
-                    <div className="mt-3 flex justify-between text-sm"><span className="text-[#6B7488] dark:text-[#AEB9CF]">Pago agora</span><b>{brl(pago)}</b></div>
+                    <div className="mt-3 flex justify-between text-sm"><span className="text-[#6B7488] dark:text-[#AEB9CF]">{lancar ? "Lançando agora" : "Pago agora"}</span><b>{brl(pago)}</b></div>
                     <div className={`mt-2 rounded-xl p-3 text-sm ${saldo > 0 ? "bg-[#FCF3CC] text-[#313C55] dark:bg-[#F2CB3F]/15 dark:text-white" : "bg-[#EEF5D6] text-[#313C55] dark:bg-[#B3CE52]/15 dark:text-white"}`}>
-                        {saldo > 0 ? <>Fica <b>a receber {brl(saldo)}</b>. A nota promissória desse saldo sai na <b>assinatura</b> do responsável, agora ou depois.</> : <>Pagamento cobre o total: a OS sai <b>quitada</b> e não precisa de assinatura.</>}
+                        {lancar
+                            ? saldo > 0 ? <>Continua <b>a receber {brl(saldo)}</b>.</> : <>Com este pagamento a OS fica <b>quitada</b>.</>
+                            : saldo > 0 ? <>Fica <b>a receber {brl(saldo)}</b>. A nota promissória desse saldo sai na <b>assinatura</b> do responsável, agora ou depois.</> : <>Pagamento cobre o total: a OS sai <b>quitada</b> e não precisa de assinatura.</>}
                     </div>
                 </>
             ) : (
                 <div className="mb-2 rounded-xl bg-[#E9EFF6] p-3 text-sm text-[#313C55] dark:bg-[#3D6A99]/20 dark:text-white">OS de convênio: concluir fecha a OS. Sem pagamento.</div>
             )}
-            <div className="mt-3 text-xs text-[#6B7488] dark:text-[#AEB9CF]">Depois de concluída, os valores ficam travados. Para alterar, o Financeiro reabre a OS.</div>
+            <div className="mt-3 text-xs text-[#6B7488] dark:text-[#AEB9CF]">
+                {lancar ? "O pagamento vai para o Financeiro conferir. Para corrigir um lançamento, fale com o Financeiro." : "Depois de concluída, os valores ficam travados. Para alterar, o Financeiro reabre a OS."}
+            </div>
             {problema && linhas.length ? <div className="mt-2 text-sm font-semibold text-[#B42318] dark:text-[#FF9C92]">{problema}</div> : null}
             <div className="mt-4 grid grid-cols-2 gap-2">
                 <button type="button" onClick={onFechar} className={BTN_SEC}>Cancelar</button>
                 <button type="button" disabled={salvando || !!problema} onClick={() => void enviar()} className={BTN_PRI}>
-                    {salvando ? "Concluindo…" : "Concluir venda"}
+                    {lancar ? (salvando ? "Lançando…" : "Lançar pagamento") : salvando ? "Concluindo…" : "Concluir venda"}
                 </button>
             </div>
         </ModalSimples>

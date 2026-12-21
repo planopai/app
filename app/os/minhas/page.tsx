@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import ItensOSAjuste from "../components/ItensOSAjuste";
-import OSDoAtendimento, { JanelaOSPorId } from "../components/OSDoAtendimento";
+import OSDoAtendimento, { ConcluirVendaModal, JanelaOSPorId } from "../components/OSDoAtendimento";
 import {
     BarraFiltrosOS, CartoesOS, EstiloTemaOS, Ic, Icone, JanelaFiltrosOS, ListaCompactaOS, PAGAMENTOS_OS, ResumoOS, SITUACOES_OS, TIPOS_OS,
     baixarPdfDaOS, dataBROS, metaFinanceiraOS, prepararPdfDaOS, filtroInicial, itensExportar, paramsDoFiltro, situacaoDaOS, type FiltroOS, type TabelaExport,
@@ -16,6 +16,11 @@ const inputCls = "w-full rounded-lg border border-[#E1E5EC] dark:border-white/[0
 
 /* ====================================================================== */
 
+/** 21/12/2026: OS da família (particular, diferença ou coroa) já concluída e com saldo: dá para lançar o pagamento recebido. */
+function podeLancarPagamento(l: any): boolean {
+    return !!l && l.status === "FECHADA" && ["PRT", "DIF_SOC", "DIF_PRF", "COR"].includes(String(l.tipo)) && Number(l.saldo) > 0.004;
+}
+
 export default function MinhasOSPage() {
     /* Padrão de 08/10/2026: filtros no botão Filtros (seleção múltipla), cartões numa linha e lista que cabe na tela. */
     const [filtro, setFiltro] = useState<FiltroOS>(() => filtroInicial());
@@ -26,6 +31,8 @@ export default function MinhasOSPage() {
     const [loading, setLoading] = useState(true);
     const [aberta, setAberta] = useState<number | null>(null);
     const [resumo, setResumo] = useState<any>(null);
+    /* 21/12/2026: OS concluída com saldo — quem abriu lança o pagamento recebido com o comprovante. */
+    const [lancarPag, setLancarPag] = useState<any>(null);
     /* Pendências do agente (19/10/2026): mesma lista do Relatório Pendências, só as OS dele, situação de hoje. */
     const [vista, setVista] = useState<"os" | "pendencias">("os");
     const [pend, setPend] = useState<any>(null);
@@ -175,8 +182,20 @@ export default function MinhasOSPage() {
                     acoes={[
                         { rotulo: "PDF", icone: <Icone d={Ic.pdf} tam={18} />, onClick: () => void baixarPdfDaOS(resumo.os_id, resumo.numero_os).then((m) => m && setAviso(m)) },
                         { rotulo: "Imprimir", icone: <Icone d={Ic.imprimir} tam={18} />, onClick: () => window.open(`${OS_API}?documento_os=1&os_id=${resumo.os_id}&formato=impressao`, "_blank") },
+                        ...(podeLancarPagamento(resumo)
+                            ? [{ rotulo: "Lançar pagamento e comprovante", icone: <Icone d={Ic.check} tam={18} />, primaria: true, onClick: () => (setLancarPag(resumo), setResumo(null)) }]
+                            : []),
                         { rotulo: resumo.status === "ABERTA" ? "Continuar" : "Abrir OS", icone: <Icone d={Ic.abrir} tam={18} />, primaria: true, onClick: () => (setAberta(Number(resumo.os_id)), setResumo(null)) },
                     ]}
+                />
+            )}
+
+            {lancarPag && (
+                <ConcluirVendaModal
+                    modo="lancar"
+                    os={{ id: Number(lancarPag.os_id), numero_os: lancarPag.numero_os, natureza: "PARTICULAR", valor_total: Number(lancarPag.valor_total) || 0, recebido: Number(lancarPag.recebido) || 0 }}
+                    onFechar={() => setLancarPag(null)}
+                    onConcluido={(msg) => { setLancarPag(null); setAviso(msg); void carregar(); if (vista === "pendencias") void carregarPendencias(); }}
                 />
             )}
 
