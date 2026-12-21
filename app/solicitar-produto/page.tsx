@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { BotaoAdicionarProduto, BuscaProdutosCelular, ItensCelular, JanelaQuantidade, type BuscaCelularApi } from "./AdicionarCelular";
 import ItensTabela from "@/components/requisicoes/ItensTabela";
 
 type ID = number;
@@ -755,6 +756,11 @@ export default function SolicitarProdutoPage() {
     const [itens, setItens] =
         useState<ItemDraft[]>([]);
 
+    /* 21/12/2026 — celular: busca em tela cheia, janela da quantidade e "Desfazer" (AdicionarCelular.tsx). */
+    const buscaCelular = useRef<BuscaCelularApi | null>(null);
+    const [itemEditando, setItemEditando] = useState<ItemDraft | null>(null);
+    const desfazer = useRef<{ itens: ItemDraft[]; justificativa: JustificativaId | "" } | null>(null);
+
     /* =====================================================
        SALDO TOTAL
        ===================================================== */
@@ -1144,6 +1150,135 @@ export default function SolicitarProdutoPage() {
     }
 
     /* =====================================================
+       CELULAR (21/12/2026): gravar pela janela da quantidade
+       Mesmas regras do "Adicionar item"; se o produto já está na
+       lista, troca a quantidade e a observação. Devolve o erro ou "".
+       ===================================================== */
+
+    function gravarItemCelular(pid: ID, qtdTexto: string, obs: string): string {
+        const produto = produtoById.get(pid) || null;
+        if (!produto) {
+            return "Produto não encontrado. Atualize a página.";
+        }
+        const jaNaLista = itens.some((i) => i.produto_id === pid);
+        if (!jaNaLista && (saldoTotalByProd.get(pid) || 0) <= 0) {
+            return `O produto "${produto.nome}" está sem saldo disponível.`;
+        }
+        const qtd = parseNum(qtdTexto);
+        if (!(qtd > 0)) {
+            return "Informe uma quantidade maior que zero.";
+        }
+        const regra = justificativaDoProduto(produto);
+        if (!regra) {
+            return `O produto "${produto.nome}" não possui uma classificação vinculada a Reposição de Estoque, Consumo Interno ou Insumos Para Atendimentos Funerários.`;
+        }
+        if (justificativaId && regra.id !== justificativaId) {
+            return `Este produto é do tipo "${regra.label}", e a requisição é do tipo "${justificativaSelecionada?.label || justificativaValor(justificativaId)}".`;
+        }
+        desfazer.current = { itens, justificativa: justificativaId };
+        if (!justificativaId) {
+            setJustificativaId(regra.id);
+        }
+        const quantidadeTexto = clampQtdText(String(qtdTexto)) || "1";
+        setItens((prev) => {
+            const i = prev.findIndex((x) => x.produto_id === pid);
+            if (i >= 0) {
+                return prev.map((x, k) => (k === i ? { ...x, quantidade: quantidadeTexto, observacao: obs.trim() } : x));
+            }
+            return [
+                ...prev,
+                {
+                    local_id: `${pid}-${Date.now()}`,
+                    produto_id: pid,
+                    produto_nome: produto.nome,
+                    codigo_barras: produto.codigo_barras || null,
+                    quantidade: quantidadeTexto,
+                    observacao: obs.trim(),
+                },
+            ];
+        });
+        setErr("");
+        setOkMsg("");
+        return "";
+    }
+
+    function desfazerUltimo() {
+        const d = desfazer.current;
+        if (!d) {
+            return;
+        }
+        desfazer.current = null;
+        setItens(d.itens);
+        setJustificativaId(d.itens.length ? d.justificativa : "");
+    }
+
+    function mudarQtdItem(localId: string, qtd: string) {
+        setItens((prev) => prev.map((x) => (x.local_id === localId ? { ...x, quantidade: qtd } : x)));
+    }
+
+    /** "Disponível: 48 · Memorial 12 · Central 36" — só os locais com unidade. */
+    function detalheEstoque(pid: ID): string {
+        const locais = saldos
+            .filter((s) => Number(s.produto_id) === Number(pid) && parseNum(s.quantidade) > 0)
+            .map((s) => `${depositos.find((d) => Number(d.id) === Number(s.deposito_id))?.nome || `Depósito #${s.deposito_id}`} ${fmtQtd(s.quantidade)}`);
+        return [`Disponível: ${fmtQtd(saldoTotalByProd.get(pid) || 0)}`, ...locais].join(" · ");
+    }
+
+    /* =====================================================
+       RASCUNHO (21/12/2026): destino e itens ficam guardados
+       neste aparelho (por usuário, até 7 dias). Se a tela fechar
+       sem enviar, ao voltar está tudo lá. Sem aviso na tela.
+       Enviar ou Limpar apagam o rascunho.
+       ===================================================== */
+
+    const rascunhoLido = useRef(false);
+    const chaveRascunho = me?.id ? `pai_req_rascunho_v1:${me.id}` : "";
+
+    useEffect(() => {
+        if (!chaveRascunho || loadingInit || rascunhoLido.current) {
+            return;
+        }
+        rascunhoLido.current = true;
+        try {
+            const r = JSON.parse(window.localStorage.getItem(chaveRascunho) || "null");
+            if (!r || typeof r.em !== "number" || Date.now() - r.em > 7 * 86400000) {
+                return;
+            }
+            const validos: ItemDraft[] = (Array.isArray(r.itens) ? r.itens : []).filter(
+                (i: any) => i && produtoById.has(Number(i.produto_id)) && parseNum(i.quantidade) > 0
+            );
+            if (validos.length) {
+                setItens(validos);
+                setJustificativaId(JUSTIFICATIVAS.some((j) => j.id === r.justificativa) ? r.justificativa : "");
+            }
+            if (r.destino && depositos.some((d) => Number(d.id) === Number(r.destino))) {
+                setDestinoDepositoId(Number(r.destino));
+            }
+        } catch {
+            /* rascunho ilegível: começa do zero */
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [chaveRascunho, loadingInit]);
+
+    useEffect(() => {
+        if (!chaveRascunho || !rascunhoLido.current) {
+            return;
+        }
+        try {
+            if (!itens.length && !destinoDepositoId) {
+                window.localStorage.removeItem(chaveRascunho);
+            } else {
+                window.localStorage.setItem(
+                    chaveRascunho,
+                    JSON.stringify({ em: Date.now(), destino: destinoDepositoId, justificativa: justificativaId, itens })
+                );
+            }
+        } catch {
+            /* sem espaço ou sem armazenamento: segue sem rascunho */
+        }
+    }, [chaveRascunho, itens, destinoDepositoId, justificativaId]);
+
+    /* =====================================================
        LIMPAR
        ===================================================== */
 
@@ -1470,7 +1605,8 @@ export default function SolicitarProdutoPage() {
                             </div>
                         </Card>
 
-                        {/* PRODUTO */}
+                        {/* PRODUTO — computador: como antes; celular (21/12/2026): botão que abre a busca em tela cheia + lista com − e + */}
+                        {isDesktop ? (
                         <Card className="overflow-visible">
                             <SectionHeader>
                                 <h2 className="flex-1 text-base font-extrabold text-[#313C55] dark:text-white lg:text-lg">
@@ -1702,6 +1838,27 @@ export default function SolicitarProdutoPage() {
                                 </div>
                             </div>
                         </Card>
+                        ) : (
+                            <Card className="overflow-hidden">
+                                <SectionHeader>
+                                    <h2 className="flex-1 text-base font-extrabold text-[#313C55] dark:text-white">
+                                        Produtos
+                                    </h2>
+                                    {justificativaSelecionada ? (
+                                        <span className="text-xs font-bold text-[#5B6478] dark:text-[#AEB9CF]">Somente compatíveis</span>
+                                    ) : null}
+                                </SectionHeader>
+                                <div className="flex flex-col gap-3 p-3.5">
+                                    <BotaoAdicionarProduto onAbrir={() => buscaCelular.current?.abrir()} desativado={saving} />
+                                    <ItensCelular
+                                        itens={itens}
+                                        onMudarQtd={mudarQtdItem}
+                                        onRemover={removeItem}
+                                        onEditar={(i) => setItemEditando(i)}
+                                    />
+                                </div>
+                            </Card>
+                        )}
 
                         {/*
                          * AÇÕES
@@ -1747,6 +1904,36 @@ export default function SolicitarProdutoPage() {
                     </div>
                 ) : null}
             </div>
+
+            {/* Celular (21/12/2026): busca em tela cheia e edição da quantidade de um item da lista. */}
+            {!isDesktop && !loadingInit ? (
+                <BuscaProdutosCelular
+                    apiRef={buscaCelular}
+                    produtos={produtosDisponiveis}
+                    itens={itens}
+                    estoque={(pid) => saldoTotalByProd.get(pid) || 0}
+                    detalhe={detalheEstoque}
+                    tipoLabel={justificativaSelecionada?.label || ""}
+                    onGravar={gravarItemCelular}
+                    onDesfazer={desfazerUltimo}
+                />
+            ) : null}
+            {!isDesktop && itemEditando ? (
+                <JanelaQuantidade
+                    key={itemEditando.local_id}
+                    produto={{ id: itemEditando.produto_id, nome: itemEditando.produto_nome, codigo_barras: itemEditando.codigo_barras }}
+                    detalhe={detalheEstoque(itemEditando.produto_id)}
+                    inicial={String(itemEditando.quantidade || "1")}
+                    obsInicial={itemEditando.observacao || ""}
+                    editando
+                    onVoltar={() => setItemEditando(null)}
+                    onOk={(qtd, obs) => {
+                        const e = gravarItemCelular(itemEditando.produto_id, qtd, obs);
+                        if (!e) setItemEditando(null);
+                        return e;
+                    }}
+                />
+            ) : null}
         </main>
     );
 }
