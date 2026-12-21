@@ -9,7 +9,7 @@
  *  - JanelaQuantidade: número grande com − e +; tocar no número abre o teclado numérico; observação opcional; OK grava.
  *    Depois do OK a busca volta limpa e com o teclado aberto para o próximo produto.
  *  - ItensCelular: a lista da tela, o último item primeiro, com − e + em cada linha (no 1, o − vira lixeira).
- *  - O botão Voltar do celular fecha a busca (não sai da tela).
+ *  - "Pronto" (ou o botão Voltar do celular) fecha a busca e volta para a tela da requisição (não sai da tela).
  *
  * As regras são as da página (page.tsx): quem grava é onGravar, que devolve a mensagem de erro ou "".
  * No computador nada disto aparece: a tela continua como antes.
@@ -356,8 +356,9 @@ export function BuscaProdutosCelular({ apiRef, produtos, itens, estoque, detalhe
                             </button>
                         ) : null}
                     </div>
+                    {/* 21/12/2026: "Pronto" (e não "Fechar"): volta para a tela da requisição, onde a lista é conferida e enviada. */}
                     <button type="button" onClick={sair} className="h-12 px-2 text-[15px] font-black text-[#3D6A99] dark:text-[#9CC0E6]">
-                        Fechar
+                        Pronto
                     </button>
                 </div>
                 <div className="flex items-center justify-between border-b border-[#E3E8F0] bg-[#F6F8FB] px-3.5 py-1.5 text-[12.5px] font-extrabold dark:border-white/[0.12] dark:bg-[#1C2334]">
