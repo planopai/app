@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Modal from "./Modal";
 import type { CoroaAtendimentoItem, CoroaDepositoNome, CoroaTipoItem } from "./types";
+import { atendimentoEmEdicao } from "./atendimentoEmEdicao";
 
 const ENDPOINT = "https://api.planoassistencialintegrado.com.br";
 const ESTOQUE_API = `${ENDPOINT}/materiais_gerais.php`;
@@ -225,6 +226,7 @@ export default function CoroasAtendimentoEditor({
                 }
                 url.searchParams.set("q", busca.trim());
                 url.searchParams.set("limit", "100");
+                url.searchParams.set("atendimento_id", String(atendimentoEmEdicao()));
                 const res = await fetch(url.toString(), {
                     credentials: "include",
                     cache: "no-store",
@@ -429,7 +431,7 @@ export default function CoroasAtendimentoEditor({
                                             <div className="line-clamp-2 font-semibold">{row.nome}</div>
                                             {row.codigo_barras ? <div className="mt-1 text-xs text-[#5B6478] dark:text-[#AEB9CF]">CB: {row.codigo_barras}</div> : null}
                                             <div className="mt-1 font-semibold">{dinheiroBRL(row.valor)}</div>
-                                            {itemModal?.tipo_coroa === "artificial" ? <div className="mt-1 text-xs text-[#5B6478] dark:text-[#AEB9CF]">Estoque: <b>{Number(row.saldo_total || 0)}</b></div> : <div className="mt-1 text-xs text-[#5B6478] dark:text-[#AEB9CF]">Natural • sem baixa de estoque</div>}
+                                            {itemModal?.tipo_coroa === "artificial" ? <div className="mt-1 text-xs text-[#5B6478] dark:text-[#AEB9CF]">Disponível: <b>{Number(row.saldo_total || 0)}</b></div> : <div className="mt-1 text-xs text-[#5B6478] dark:text-[#AEB9CF]">Natural • sem baixa de estoque</div>}
                                         </div>
                                     </button>
                                 );

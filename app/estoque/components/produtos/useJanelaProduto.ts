@@ -211,11 +211,14 @@ export function useJanelaProduto(n: EstoqueDados, ed: EditarProduto, cad: Cadast
     // Dados exibidos
     const alertaProduto = p ? alertRows.some((r) => Number(r.p.id) === Number(p.id)) : false;
     const totalUn = depsDoProduto.reduce((a, s) => a + clampInt(s.quantidade), 0);
+    const totalRes = depsDoProduto.reduce((a, s) => a + clampInt(s.reservado ?? 0), 0);
     const nomeDep = (id: ID) => depositos.find((d) => Number(d.id) === Number(id))?.nome || `#${id}`;
     const edDeps = depsDoProduto
         .map((s) => {
             const q = clampInt(s.quantidade), mn = clampInt(s.minimo), mx = clampInt(s.maximo);
-            return { id: s.deposito_id, d: nomeDep(s.deposito_id), q: String(q), mn: mn ? String(mn) : "—", mx: mx ? String(mx) : "—", rep: mx && q < mx ? String(mx - q) : "—", low: mn > 0 && mx > 0 && q <= mn };
+            const res = clampInt(s.reservado ?? 0);
+            return { id: s.deposito_id, d: nomeDep(s.deposito_id), q: String(q), mn: mn ? String(mn) : "—", mx: mx ? String(mx) : "—", rep: mx && q < mx ? String(mx - q) : "—", low: mn > 0 && mx > 0 && q <= mn,
+                res, disp: Math.max(0, q - res), resPara: String(s.reservado_para || "") };
         })
         .sort((a, b) => a.d.localeCompare(b.d, "pt-BR"));
 
@@ -255,7 +258,7 @@ export function useJanelaProduto(n: EstoqueDados, ed: EditarProduto, cad: Cadast
         erro,
         busy,
         titulo: novo ? "Novo produto" : p?.nome || "",
-        subtitulo: novo ? "" : p ? `CB ${p.codigo_barras} · ${totalUn} unidades no total` : "",
+        subtitulo: novo ? "" : p ? `CB ${p.codigo_barras} · ${totalUn} unidades no total${totalRes > 0 ? ` · ${totalRes} reservada${totalRes > 1 ? "s" : ""} em atendimento` : ""}` : "",
         foto: fotos.find((f) => f.principal)?.url || fotos[0]?.url || null,
         alerta: alertaProduto,
         abas: TABS.map(([k, l]) => ({ k, l, sel: aba === k, go: () => setAba(k) })),

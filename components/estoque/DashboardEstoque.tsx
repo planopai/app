@@ -18,7 +18,7 @@ const API_MAT = `${ENDPOINT}/materiais_gerais.php`;
 
 /* ============================== tipos ============================== */
 
-type Aba = "rep" | "div" | "at" | "cont" | "rel";
+type Aba = "rep" | "div" | "at" | "res" | "cont" | "rel";
 
 type ReqItem = { produto: string; qtd: string | number; quantidade_enviada?: string | number | null; observacao?: string | null };
 type ReqAuto = {
@@ -71,6 +71,22 @@ type RelMov = { produto_id: number; tipo: string; efeito: number; quando: string
 type Guardada = { id: number; local: string; inicio: string; fim: string; total_produtos: number; total_diferenca: string; criado_em: string; usuario?: string };
 type RelResp = { ok: boolean; msg?: string; need_login?: 1; ini: string; fim: string; deposito_id: number; depositos: { id: number; nome: string }[]; guardadas: Guardada[]; rows: RelRow[]; movs: RelMov[] };
 
+/** 22/12/2026: peças reservadas nos atendimentos abertos (estoque_dashboard.php?acao=reservas). */
+type Reserva = {
+    atendimento_id: number;
+    falecido: string;
+    status: string;
+    tipo: string;
+    produto_id: number;
+    produto_nome: string;
+    deposito_id: number;
+    deposito_nome: string;
+    qtd: number;
+    desde: string | null;
+    horas: number | null;
+    parada: boolean;
+};
+type ResResp = { ok: boolean; msg?: string; need_login?: 1; rows: Reserva[]; horas_parada: number; paradas: number };
 type Mut = { ok: boolean; msg?: string; need_login?: 1; codigo?: string | null; [k: string]: unknown };
 
 /* ============================== API ============================== */
@@ -1033,6 +1049,74 @@ function AbaAtendimentos({ dados, carregar, msg }: { dados: AtResp | null; carre
 
 /* ============================== ABA: CONTAGEM ============================== */
 
+const TIPO_RESERVA: Record<string, string> = {
+    URNA: "Urna",
+    ROUPA: "Roupa",
+    INVOL: "Invol",
+    CORDAO: "Cordão",
+    VEU: "Véu",
+    KIT_LANCHE: "Kit lanche",
+    COROA_ARTIFICIAL: "Coroa artificial",
+};
+
+function tempoReserva(h: number | null): string {
+    if (h == null) return "";
+    if (h < 1) return "há menos de 1 h";
+    if (h < 48) return `há ${h} h`;
+    return `há ${Math.floor(h / 24)} dias`;
+}
+
+/** 22/12/2026: aba Reservas — peças separadas para atendimentos abertos, que ainda não chegaram ao Corpo Pronto. */
+function AbaReservas({ dados }: { dados: ResResp | null }) {
+    const [filtro, setFiltro] = useState<"todas" | "paradas">("todas");
+    if (!dados) return <Carregando />;
+    const lista = dados.rows.filter((r) => (filtro === "paradas" ? r.parada : true));
+    const atendimentos = new Set(dados.rows.map((r) => r.atendimento_id)).size;
+    return (
+        <div className="space-y-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+                <Num rotulo="Peças reservadas" valor={dados.rows.length} />
+                <Num rotulo="Atendimentos" valor={atendimentos} />
+                <Num rotulo={`Paradas há ${dados.horas_parada} h ou mais`} valor={dados.paradas} tom={dados.paradas ? "r" : undefined} />
+            </div>
+            <Aviso tipo="info">
+                A peça escolhida num atendimento aberto fica reservada até o Corpo Pronto: some da escolha dos outros atendimentos e não pode ser transferida nem sair por outro caminho. A
+                reserva acaba sozinha no Corpo Pronto, na troca do item ou no cancelamento do atendimento.
+            </Aviso>
+            <Chips
+                opcoes={[
+                    { v: "todas", l: "Todas" },
+                    { v: "paradas", l: "Paradas" },
+                ]}
+                valor={filtro}
+                onChange={(v) => setFiltro(v as typeof filtro)}
+            />
+            <section className={CARD}>
+                {lista.length === 0 ? <p className={`p-4 text-sm ${MUTED}`}>{filtro === "paradas" ? "Nenhuma reserva parada." : "Nenhuma peça reservada agora."}</p> : null}
+                {lista.map((r, i) => (
+                    <div key={`${r.atendimento_id}-${r.produto_id}-${r.deposito_id}-${r.tipo}-${i}`} className={`flex w-full items-center gap-3 px-4 py-3 ${LINHA}`}>
+                        <span className="min-w-0 flex-1">
+                            <span className="block break-words text-[15px] font-extrabold">{r.produto_nome}</span>
+                            <span className={`block break-words text-[13px] ${MUTED}`}>
+                                {TIPO_RESERVA[r.tipo] || r.tipo} · {r.deposito_nome}
+                                {r.qtd > 1 ? ` · ${r.qtd} un.` : ""}
+                            </span>
+                            <span className="block break-words text-[13px] font-bold">
+                                Atendimento #{r.atendimento_id}
+                                {r.falecido ? ` · ${r.falecido}` : ""}
+                            </span>
+                        </span>
+                        <span className="flex shrink-0 flex-col items-end gap-1">
+                            {r.parada ? <span className={CH_RED}>Parada</span> : <span className={CH_PEND}>Reservada</span>}
+                            {r.horas != null ? <span className={`text-[12px] ${MUTED}`}>{tempoReserva(r.horas)}</span> : null}
+                        </span>
+                    </div>
+                ))}
+            </section>
+        </div>
+    );
+}
+
 function AbaContagem({ msg, aoMudar }: { msg: (t: string, erro?: boolean) => void; aoMudar: () => void }) {
     const [dados, setDados] = useState<ContResp | null>(null);
     const [dep, setDep] = useState(0);
@@ -1511,6 +1595,7 @@ export default function DashboardEstoque() {
     const [rep, setRep] = useState<RepResp | null>(null);
     const [div, setDiv] = useState<DivResp | null>(null);
     const [at, setAt] = useState<AtResp | null>(null);
+    const [res, setRes] = useState<ResResp | null>(null);
     const [aviso, setAviso] = useState<{ t: string; erro: boolean } | null>(null);
     const [ajuda, setAjuda] = useState(false);
     const [versao, setVersao] = useState(0);
@@ -1556,10 +1641,20 @@ export default function DashboardEstoque() {
         [msg]
     );
 
+    const carregarRes = useCallback(async () => {
+        try {
+            const r = await apiGet<ResResp>(API_DASH, { acao: "reservas" });
+            if (!r.ok) throw new Error(r.msg || "Não foi possível carregar as reservas.");
+            setRes(r);
+        } catch (e: any) {
+            msg(e?.message || "Erro.", true);
+        }
+    }, [msg]);
+
     const tudo = useCallback(async () => {
-        await Promise.all([carregarRep(), carregarDiv(), carregarAt(hojeIso(-6), hojeIso())]);
+        await Promise.all([carregarRep(), carregarDiv(), carregarAt(hojeIso(-6), hojeIso()), carregarRes()]);
         setVersao((v) => v + 1);
-    }, [carregarRep, carregarDiv, carregarAt]);
+    }, [carregarRep, carregarDiv, carregarAt, carregarRes]);
 
     useEffect(() => {
         void tudo();
@@ -1568,11 +1663,13 @@ export default function DashboardEstoque() {
     const nRep = rep ? rep.reqs.filter((r) => r.status === "EM_TRANSITO").length : 0;
     const nDiv = div ? div.rows.filter((a) => a.status === "ABERTO").length : 0;
     const nAt = at ? at.rows.filter((a) => a.status !== "CONFERIDO").length : 0;
+    const nRes = res ? res.paradas : 0;
 
     const abas: { k: Aba; l: string; c: string; n: number }[] = [
         { k: "rep", l: "Reposições", c: "Reposição", n: nRep },
         { k: "div", l: "Divergências", c: "Divergência", n: nDiv },
         { k: "at", l: "Atendimentos", c: "Atendim.", n: nAt },
+        { k: "res", l: "Reservas", c: "Reservas", n: nRes },
         { k: "cont", l: "Contagem", c: "Contagem", n: 0 },
         { k: "rel", l: "Relatórios", c: "Relatório", n: 0 },
     ];
@@ -1590,7 +1687,7 @@ export default function DashboardEstoque() {
                     </button>
                 </header>
 
-                <nav role="tablist" className="mb-3 grid grid-cols-5 gap-1 lg:flex lg:gap-1.5">
+                <nav role="tablist" className="mb-3 grid grid-cols-6 gap-1 lg:flex lg:gap-1.5">
                     {abas.map((a) => (
                         <button
                             key={a.k}
@@ -1634,6 +1731,7 @@ export default function DashboardEstoque() {
                     />
                 ) : null}
                 {aba === "at" ? <AbaAtendimentos dados={at} carregar={carregarAt} msg={msg} /> : null}
+                {aba === "res" ? <AbaReservas dados={res} /> : null}
                 {aba === "cont" ? <AbaContagem key={`c${versao}`} msg={msg} aoMudar={() => void carregarDiv()} /> : null}
                 {aba === "rel" ? <AbaRelatorios key={`r${versao}`} msg={msg} /> : null}
             </div>

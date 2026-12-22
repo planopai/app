@@ -198,9 +198,19 @@ export function JanelaProduto({ v, m, aviso }: { v: JanelaProdutoV; m: boolean; 
                                                 <span className="tag rep">Abaixo do mínimo</span>
                                             </>
                                         )}
+                                        {d.res > 0 && (
+                                            <span className="tx2" style={{ display: "block", fontWeight: "600", fontSize: "12.5px", marginTop: "2px" }}>
+                                                Reservada para {d.resPara}
+                                            </span>
+                                        )}
                                     </span>
                                     <span className="r" role="cell">
                                         <b>{d.q}</b>
+                                        {d.res > 0 && (
+                                            <span className="tx2" style={{ display: "block", fontWeight: "600", fontSize: "12.5px" }}>
+                                                {d.res} reservada{d.res > 1 ? "s" : ""} · {d.disp} disponíve{d.disp === 1 ? "l" : "is"}
+                                            </span>
+                                        )}
                                     </span>
                                     <span className="r tx2" role="cell">
                                         {d.mn}

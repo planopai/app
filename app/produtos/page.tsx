@@ -78,6 +78,9 @@ type Saldo = {
     minimo: number;
     maximo: number;
     atualizado_em: string;
+    /** 22/12/2026: peças reservadas nos atendimentos abertos (a quantidade continua sendo o Em estoque). */
+    reservado?: number;
+    reservado_para?: string | null;
 };
 
 type Me = { id: ID; nome: string; usuario: string };
@@ -695,6 +698,8 @@ type DepositoSaldoRow = {
     max: number;
     rep: number;
     hasMinMax: boolean;
+    reservado: number;
+    reservadoPara: string;
 };
 
 function ProdutoDetalhesModal({
@@ -877,10 +882,18 @@ function ProdutoDetalhesModal({
                                                         Min {r.min} • Rep {r.rep}
                                                     </p>
                                                 ) : null}
+                                                {r.reservado > 0 ? (
+                                                    <p className="mt-0.5 break-words text-xs font-bold text-[#313C55] dark:text-[#DCE3F0]">
+                                                        {r.reservado} reservada{r.reservado > 1 ? "s" : ""} para {r.reservadoPara}
+                                                    </p>
+                                                ) : null}
                                             </div>
                                             <div className="text-right">
-                                                <p className="text-xs text-[#5B6478] dark:text-[#AEB9CF]">Quantidade</p>
-                                                <p className="text-[22px] font-extrabold leading-[1.1]">{r.quantidade}</p>
+                                                <p className="text-xs text-[#5B6478] dark:text-[#AEB9CF]">{r.reservado > 0 ? "Disponível" : "Quantidade"}</p>
+                                                <p className="text-[22px] font-extrabold leading-[1.1]">{r.reservado > 0 ? Math.max(0, r.quantidade - r.reservado) : r.quantidade}</p>
+                                                {r.reservado > 0 ? (
+                                                    <p className="text-xs text-[#5B6478] dark:text-[#AEB9CF]">de {r.quantidade} em estoque</p>
+                                                ) : null}
                                             </div>
                                         </div>
                                     ))}
@@ -1161,7 +1174,8 @@ export default function Page() {
             const hasMinMax = min > 0 && max > 0;
             const rep = hasMinMax ? Math.max(0, max - quantidade) : 0;
 
-            rows.push({ deposito, quantidade, min, max, rep, hasMinMax });
+            const reservado = clampInt(s.reservado ?? 0);
+            rows.push({ deposito, quantidade, min, max, rep, hasMinMax, reservado, reservadoPara: String(s.reservado_para || "") });
         }
 
         rows.sort((a, b) => a.deposito.nome.localeCompare(b.deposito.nome, "pt-BR"));

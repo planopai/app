@@ -55,6 +55,9 @@ export type Saldo = {
     minimo: number;
     maximo: number;
     atualizado_em: string;
+    /** 22/12/2026: peças reservadas nos atendimentos abertos (a quantidade continua sendo o Em estoque). */
+    reservado?: number;
+    reservado_para?: string | null;
 };
 
 export type Me = { id: ID; nome: string; usuario: string };

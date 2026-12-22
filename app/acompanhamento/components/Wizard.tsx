@@ -11,6 +11,7 @@ import { NOME_TERMO, situacaoTermo, termosDoAtendimento } from "./termos";
 import { LOCAL_MEMORIAL, locaisCerimonia, localCerimoniaEfetivo } from "./constants";
 import { getLatestOfflineSignature } from "@/lib/offline/signatures";
 import { AvisoModoCorrecao, CaixaAntes, textoAntes, textoAntesTranslado, type CorrecaoAntes } from "./CorrecaoItens";
+import { atendimentoEmEdicao, definirAtendimentoEmEdicao } from "./atendimentoEmEdicao";
 
 const ENDPOINT = "https://api.planoassistencialintegrado.com.br";
 
@@ -291,7 +292,9 @@ function EstoqueCombobox({
     // cache local (por componente) p/ evitar “tela branca” quando já carregou antes
     const cacheRef = useRef<Record<CacheKey, CacheEntry>>({});
 
-    const cacheKey: CacheKey = `${action}||${String(depositoValue || "").trim()}`;
+    // 22/12/2026: o número do atendimento entra na busca (a peça reservada para ele continua aparecendo).
+    const atendimentoId = atendimentoEmEdicao();
+    const cacheKey: CacheKey = `${action}||${String(depositoValue || "").trim()}||${atendimentoId}`;
 
     // sincroniza quando abrir/editar registro
     useEffect(() => {
@@ -344,6 +347,7 @@ function EstoqueCombobox({
                 url.searchParams.set("somente_com_saldo", "1");
                 url.searchParams.set("limit", "60");
                 url.searchParams.set("deposito_nome", String(depositoValue || ""));
+                url.searchParams.set("atendimento_id", String(atendimentoId));
 
                 const r = await fetch(url.toString(), {
                     method: "GET",
@@ -379,7 +383,7 @@ function EstoqueCombobox({
             clearTimeout(t);
             ac.abort();
         };
-    }, [q, pickerOpen, action, depositoValue, cacheKey]);
+    }, [q, pickerOpen, action, depositoValue, cacheKey, atendimentoId]);
 
     const applySelection = (it: EstoqueRow) => {
         const pid = getPidFromRow(it);
@@ -576,7 +580,7 @@ function EstoqueCombobox({
                                             <div className="flex items-center justify-between gap-2">
                                                 <span className="truncate font-medium text-[#313C55] dark:text-white">{it.nome}</span>
                                                 <span className="shrink-0 text-xs text-[#5B6478] dark:text-[#AEB9CF]">
-                                                    estoque: <b>{Number(it.saldo_total) || 0}</b>
+                                                    disponível: <b>{Number(it.saldo_total) || 0}</b>
                                                 </span>
                                             </div>
                                             <div className="mt-0.5 truncate text-xs text-[#5B6478] dark:text-[#AEB9CF]">
@@ -652,6 +656,7 @@ function CoroaCombobox({
                 url.searchParams.set("tipo", tipo.toLowerCase());
                 url.searchParams.set("q", q.trim());
                 url.searchParams.set("limit", "80");
+                url.searchParams.set("atendimento_id", String(atendimentoEmEdicao()));
 
                 const r = await fetch(url.toString(), {
                     method: "GET",
@@ -795,7 +800,7 @@ function CoroaCombobox({
                                                 <span className="font-medium text-[#313C55] dark:text-white">{row.nome}</span>
                                                 {tipo === "Artificial" && (
                                                     <span className="shrink-0 text-xs text-[#5B6478] dark:text-[#AEB9CF]">
-                                                        estoque: <b>{Number(row.saldo_total) || 0}</b>
+                                                        disponível: <b>{Number(row.saldo_total) || 0}</b>
                                                     </span>
                                                 )}
                                             </div>
@@ -1175,6 +1180,8 @@ export default function Wizard({
     /** 18/11/2026: Correções › Corrigir itens. Mostra o "Antes (lançado)" em cada item; salvar abre a revisão (page.tsx). */
     correcao?: CorrecaoAntes | null;
 }) {
+    // 22/12/2026: as buscas do estoque sabem qual atendimento está aberto (reserva de estoque).
+    definirAtendimentoEmEdicao((wizardData as any)?.id);
     const [ornamentacaoVal, setOrnamentacaoVal] = useState<string>("");
     const [involVal, setInvolVal] = useState<string>("");
     const [veuVal, setVeuVal] = useState<string>("");
