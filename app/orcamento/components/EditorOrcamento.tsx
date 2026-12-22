@@ -57,6 +57,9 @@ export default function EditorOrcamento({ inicial, opcoes, onSalvo, onVoltar }: 
             : { urna: "", roupa: "", velorio: "", coroas: "" },
     );
     const procedimentos = useMemo(() => ordenarProcedimentos(opcoes?.tanato_modelos || []), [opcoes]);
+    /** Higienização (22/12/2026): preparação sem conservação; não tem reconstituição facial. */
+    const higienizacao = procedimentos.find((m) => semAcento(m.nome).startsWith("higieniz"));
+    const ehHig = !!higienizacao && Number(r.tanato_produto_id) === Number(higienizacao.produto_id);
     const extra = (campo: string): SimNao => r.extras[campo] || "Não";
 
     // Folha em tempo real (o servidor calcula; nada é gravado)
@@ -97,7 +100,7 @@ export default function EditorOrcamento({ inicial, opcoes, onSalvo, onVoltar }: 
             .replace(/^(.+)$/, "Sim ou Não em: $1"),
         uso.urna === "Sim" && !r.urna && "a urna",
         uso.roupa === "Sim" && !r.roupa_propria && !r.roupa && "a roupa",
-        r.tanato === "Sim" && procedimentos.length > 0 && !r.tanato_produto_id && "o tipo de procedimento",
+        r.tanato === "Sim" && procedimentos.length > 0 && !r.tanato_produto_id && "o tipo de preparação",
         uso.velorio === "Sim" && !r.sala_velorio && "a sala do velório",
         uso.coroas === "Sim" && r.coroas.some((c) => !c.produto_id) && "o modelo da coroa",
         !(previa?.linhas.length) && "pelo menos um item",
@@ -229,21 +232,29 @@ export default function EditorOrcamento({ inicial, opcoes, onSalvo, onVoltar }: 
 
                     <Secao titulo="Serviços">
                         <div className="grid grid-cols-1 gap-3">
-                            <ItemSimNao rotulo="Tanatopraxia" valor={r.tanato} onMudar={(v) => mudar({ tanato: v })}>
+                            <ItemSimNao rotulo="Preparação do corpo" valor={r.tanato} onMudar={(v) => mudar({ tanato: v })}>
                                 <div className="grid grid-cols-1 gap-3">
                                     {procedimentos.length ? (
                                         <EscolhaDaLista
-                                            rotulo="Tipo de procedimento"
+                                            rotulo="Tipo de preparação"
                                             opcoes={procedimentos.map((m) => ({ v: String(m.produto_id), nome: rotuloProcedimento(m.nome), preco: m.preco }))}
                                             valor={String(r.tanato_produto_id || "")}
-                                            onMudar={(v) => mudar({ tanato_produto_id: Number(v) || 0 })}
+                                            onMudar={(v) =>
+                                                mudar(
+                                                    higienizacao && Number(v) === Number(higienizacao.produto_id)
+                                                        ? { tanato_produto_id: Number(v) || 0, reconstituicao_facial: "Não" }
+                                                        : { tanato_produto_id: Number(v) || 0 },
+                                                )
+                                            }
                                         />
                                     ) : (
                                         <p className={`text-sm ${MUTED}`}>Tanatopraxia normal (o tipo é escolhido no atendimento).</p>
                                     )}
-                                    <Linha rotulo="Reconstituição facial" sub={opcoes?.reconstituicao_preco != null ? `Adicional · ${brl(opcoes.reconstituicao_preco)}` : "Adicional"}>
-                                        <EscolhaSimNao rotulo="Reconstituição facial" valor={r.reconstituicao_facial} onMudar={(v) => mudar({ reconstituicao_facial: v })} />
-                                    </Linha>
+                                    {ehHig ? null : (
+                                        <Linha rotulo="Reconstituição facial" sub={opcoes?.reconstituicao_preco != null ? `Adicional · ${brl(opcoes.reconstituicao_preco)}` : "Adicional"}>
+                                            <EscolhaSimNao rotulo="Reconstituição facial" valor={r.reconstituicao_facial} onMudar={(v) => mudar({ reconstituicao_facial: v })} />
+                                        </Linha>
+                                    )}
                                 </div>
                             </ItemSimNao>
 
@@ -509,11 +520,12 @@ function EscolhaDaLista({ rotulo, opcoes, valor, onMudar }: { rotulo: string; op
     );
 }
 
-/** Ordem e nome do procedimento como no registro do atendimento: Tanatopraxia, Tanatopraxia Avançada, Embalsamamento. */
+/** Ordem e nome do procedimento como no registro do atendimento: Higienização, Tanatopraxia, Tanatopraxia Avançada, Embalsamamento. */
 const semAcento = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 function ordenarProcedimentos<T extends { nome: string }>(modelos: T[]): T[] {
     const peso = (nome: string) => {
         const n = semAcento(nome);
+        if (n.startsWith("higieniz")) return 0.5;
         if (n.startsWith("embalsam")) return 3;
         if (n.startsWith("tanatopraxia")) return /avanc/.test(n) ? 2 : 1;
         return 0;
