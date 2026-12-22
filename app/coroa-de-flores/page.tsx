@@ -124,7 +124,13 @@ async function concluirVendaCoroa(osId: number, linhas: LinhaPagamento[]): Promi
 }
 
 /** 21/12/2026: situação da OS Cor do pedido (só leitura; não cria a OS) — para o "Lançar pagamento e comprovante" no Ver. */
-type SituacaoOSCoroa = { id: number; numero_os: string; status: string; valor_total: number; recebido: number; saldo: number; eu_abri: boolean } | null;
+type ComprovanteOSCoroa = { id: number; url: string; forma: string; valor: number };
+type SituacaoOSCoroa = { id: number; numero_os: string; status: string; valor_total: number; recebido: number; saldo: number; eu_abri: boolean; comprovantes?: ComprovanteOSCoroa[] } | null;
+/** 22/12/2026: caminho do comprovante da OS (/uploads/comprovantes/...) → endereço completo na API. */
+function urlComprovanteOS(url: string) {
+    if (/^https?:\/\//i.test(url)) return url;
+    return `${API_PUBLIC_BASE}/${url.replace(/^\/+/, "")}`;
+}
 async function situacaoOSDaCoroa(pedidoId: number): Promise<SituacaoOSCoroa> {
     const res = await fetch(`${OS_API}?os_da_coroa_situacao=1&coroa_pedido_id=${pedidoId}&_=${Date.now()}`, { credentials: "include", cache: "no-store" });
     const json = await res.json().catch(() => null);
@@ -5354,6 +5360,35 @@ export default function Page() {
                                                     </a>
                                                 )
                                             )}
+
+                                            {/* 22/12/2026: comprovantes reais anexados na OS da coroa (Concluir venda / Lançar pagamento). */}
+                                            {!manualDetail.comprovante_url && (situacaoOs?.comprovantes || []).map((c) => {
+                                                const url = urlComprovanteOS(c.url);
+                                                const legenda = `${c.forma || "Pagamento"} · ${Number(c.valor || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`;
+                                                return /\.pdf(\?|$)/i.test(c.url) ? (
+                                                    <a
+                                                        key={c.id}
+                                                        href={url}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="mt-3 flex items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3 text-sm hover:bg-muted/40"
+                                                    >
+                                                        <div className="min-w-0">
+                                                            <div className="font-medium">Comprovante em PDF</div>
+                                                            <div className="truncate text-xs text-muted-foreground">{legenda}</div>
+                                                        </div>
+                                                        <span className="shrink-0 text-blue-600">Abrir</span>
+                                                    </a>
+                                                ) : (
+                                                    <a key={c.id} href={url} target="_blank" rel="noreferrer" className="mt-3 block overflow-hidden rounded-lg border">
+                                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                        <img src={url} alt="Comprovante" className="max-h-72 w-full object-contain bg-muted/20" />
+                                                        {(situacaoOs?.comprovantes || []).length > 1 && (
+                                                            <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">{legenda}</div>
+                                                        )}
+                                                    </a>
+                                                );
+                                            })}
                                         </div>
 
                                         {/* Foto final, somente visualização */}

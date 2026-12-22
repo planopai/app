@@ -8,8 +8,11 @@
 - Diário de mudanças: o `emergencia.sh` liga o diário no passo 2b (folga de numeração) e desliga se a troca falhar (backup `emergencia.sh.antes_diario`).
 - Volta: `volta_auto.php planejar | ensaio | aplicar --confirmar`. A conferência compara JSON pelo conteúdo (o MySQL 5.7 da HostGator reformata JSON; backup `volta_auto.php.antes_json`).
 - Congelar o PC: `touch /run/pai-reserva-congelado` → o PC recusa gravações (503 "Sistema atualizando"); `rm` descongela. /run some a cada reinício. Instalado no Apache (`conf-available/pai-congelar.conf`, `/usr/local/lib/pai-reserva/congelar.php`). A emergência descongela ao ligar a reserva (backup `emergencia.sh.antes_congelar`).
-- **Volta segura em um comando**: `wsl -d Ubuntu -u root bash /opt/pai-reserva/volta_segura.sh` (pede SIM). Confere HostGator saudável há 10 min (`--forcar` ignora), planeja, ensaia, congela, aplica, troca o endereço, confere sobras, desmonta a reserva e avisa. `volta_segura.sh verificar` só confere. Ainda NÃO testada numa reserva real.
-- Trava "quem é o ativo" na HostGator: `/home2/pla48587/pai_trava_ativo.php` (modos `conferir`, `pode NOME`, `testar`). DESLIGADA desde 21/12 (arquivo deixado só com `<?php`, .user.ini da api voltou para o pai_medidor.php, crons desfeitos). Ao reinstalar: fora do expediente e enviando com outro nome antes de trocar (a troca do arquivo em uso causou ~10 erros 500).
+- **Volta segura em um comando**: `wsl -d Ubuntu -u root bash /opt/pai-reserva/volta_segura.sh` (pede SIM). Confere HostGator saudável há 10 min (`--forcar` ignora), planeja, ensaia, congela, aplica, troca o endereço, confere sobras, desmonta a reserva, limpa o diário (cópia em /var/backups/pai-reserva) e avisa. `volta_segura.sh verificar` só confere. Testada de verdade em 22/12 (reserva 10h59–11h25, PC congelado ~18 s).
+- Volta dos ARQUIVOS (22/12): `/opt/pai-reserva/voltar_arquivos.sh` envia por FTP com criptografia (conta reserva@, raiz = api.../uploads, senha em /etc/pai-reserva/hg_ftp.netrc) as fotos, comprovantes, assinaturas e documentos criados no PC desde o início da reserva; nunca sobrescreve (mesmo tamanho = pula; tamanho diferente = não mexe e registra em /var/log/pai-reserva-arquivos-volta.log). A volta segura roda isso antes de congelar (passo 3b) e congelado (5b). Testes: `voltar_arquivos.sh testar` e `bash /mnt/c/PAI-Reserva/teste_arquivos.sh` (foto real de 61 KB enviada, conferida, pulada na 2ª vez e apagada: TESTE OK).
+- Melhorias de 22/12 (backups `.antes_ordem`, `.antes_folga`, `.antes_limpeza`): o motor apaga e altera antes de inserir; folga de 20 números a partir do maior número real (antes 100, e acumulava: o atendimento de teste pegou 1525 e a sequência real seguiu em 1526); a volta limpa o diário no fim. Teste local: `php volta_auto.php testar` (14 OK) e `php diario.php testar`.
+- Trava das rotinas na HostGator (22/12): `/home2/pla48587/pai_trava_ativo.php` com o cron `conferir` a cada minuto (grava `pai-logs/trava_ativo.json`) e as 15 rotinas do cron com `pai_trava_ativo.php pode NOME &&` na frente: só deixam de rodar com certeza recente (até 5 min) de que o PC é o ativo. Log: `pai-logs/trava_ativo.log`. A trava das PÁGINAS (auto_prepend_file) continua DESLIGADA: o .user.ini da api aponta para o pai_medidor.php (a troca do arquivo em uso, em 21/12, causou ~10 erros 500).
+- Cron corrigido em 22/12: aurora_19 avisos de coroa (nunca tinha rodado; agora */5, log `logs_pai/aurora19_avisos.log`); fin_multipag_rotina (caminho `<pasta da api>` corrigido, */5, modo real, log `logs/fin_multipag.log`); as 2 linhas da aurora_20 criar apagadas (ferramenta de uso único).
 
 ## Primeiro uso real (21/12/2026)
 - Relatório: https://claude.ai/artifact/TUGYSanbAk6vGyx2kFZbko
@@ -23,8 +26,6 @@
 5. `AUTOMATICO=1`.
 
 ## Outros pendentes
-- Rotinas do cron da HostGator sem proteção (17 linhas): reinstalar a trava com o modo `pode` (lista em `backend/reserva-pc/crons_com_trava.txt`).
-- Cron com defeito: aurora_19 (linha quebrada), fin_multipag_rotina (`<pasta da api>` no caminho), aurora_20 duplicada.
 - Túnel cloudflared com ~35 mil erros/dia em 17 e 18/12: investigar.
 - Chamado HostGator #26916: liberar o IP 138.36.100.10 no limitador/Imunify; queda de 21/12 ~17h04–17h50.
 - Trocar as chaves dos observadores de `v1` para `v2` e cadastrar como Segredo no Cloudflare.
