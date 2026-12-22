@@ -64,7 +64,7 @@ export const steps = [
     { label: "Cordão (estoque)", id: "cordao_item", type: "async_cordao", placeholder: "Selecione o cordão no estoque..." },
 
     { label: "Assistência (Materiais)", id: "assistencia", type: "select", options: ["", "Sim", "Não"] },
-    { label: "Tanatopraxia", id: "tanato", type: "select", options: ["", "Sim", "Não"] },
+    { label: "Preparação do corpo", id: "tanato", type: "select", options: ["", "Sim", "Não"] },
     { label: "Ornamentação", id: "ornamentacao", type: "select", options: ["", "Sim", "Não"] },
     { label: "Tipo de Ornamentação", id: "ornamentacao_tipo", type: "select", options: ["", "Natural", "Artificial"] },
     { label: "Invol", id: "invol", type: "select", options: ["", "Sim", "Não"] },

@@ -45,6 +45,7 @@ import {
   OS_CAMPOS_VAZIO,
   SecaoOSAtendimento,
   carregarCamposOS,
+  ehHigienizacao,
   salvarLocalCerimonia,
   salvarEsincronizarOS,
   tipoConvenio,
@@ -2929,6 +2930,7 @@ export default function AcompanhamentoPage() {
         aplicarEscopoNoPayload(
           payload,
         );
+        if (String(payload.tanato ?? "") === "Sim" && ehHigienizacao(osCampos)) payload.tanato = "Não";   // higienização
 
         if (
           payload.acao === "editar"
@@ -3129,6 +3131,9 @@ export default function AcompanhamentoPage() {
         }
       }
 
+      // Higienização (22/12/2026): no registro fica Preparação = Sim; no atendimento grava tanato "Não" (sem conservação).
+      if (String(payload.tanato ?? "") === "Sim" && ehHigienizacao(osCampos)) payload.tanato = "Não";
+
       const json = await enviarRegistroPHP(payload);
 
       if (json?.sucesso) {
@@ -3277,6 +3282,7 @@ export default function AcompanhamentoPage() {
         aplicarEscopoNoPayload(
           payload,
         );
+        if (String(payload.tanato ?? "") === "Sim" && ehHigienizacao(osCampos)) payload.tanato = "Não";   // higienização
 
         if (
           payload.acao === "editar"
@@ -4456,6 +4462,11 @@ export default function AcompanhamentoPage() {
       .then((r) => {
         if (!vivo) return;
         setOsCampos(r.campos);
+        // Higienização: o atendimento guarda tanato "Não"; na tela, Preparação do corpo = Sim com o tipo Higienização.
+        if (ehHigienizacao(r.campos)) {
+          setTanatoVal("Sim");
+          setWizardData((prev: any) => (String(prev?.tanato ?? "") === "Sim" ? prev : { ...prev, tanato: "Sim" }));
+        }
         // Correção dos itens: guarda a OS como estava (Prefeitura, terceirizado, translado) para o "Antes".
         const corr = correcaoItensRef.current;
         if (corr && !corr.os && String(corr.registro?.id) === String(wizardRegistroId)) {

@@ -6,7 +6,7 @@ import Modal from "./Modal";
 import CoroasAtendimentoEditor from "./CoroasAtendimentoEditor";
 import { Registro, CoroaAtendimentoItem } from "./types";
 import { proximaEtapaDoRegistro } from "./proximaEtapa";
-import { RascunhoOSContext, montarRascunhoOS, OS_CAMPOS_VAZIO, type OsCampos } from "./OsAtendimento";
+import { RascunhoOSContext, montarRascunhoOS, OS_CAMPOS_VAZIO, ehHigienizacao, type OsCampos } from "./OsAtendimento";
 import { NOME_TERMO, situacaoTermo, termosDoAtendimento } from "./termos";
 import { LOCAL_MEMORIAL, locaisCerimonia, localCerimoniaEfetivo } from "./constants";
 import { getLatestOfflineSignature } from "@/lib/offline/signatures";
@@ -1948,7 +1948,7 @@ export default function Wizard({
     /** Validação da aba atual que falhou: aviso no rodapé com o nome do campo, além do destaque e da rolagem até ele. */
     const ROTULO_VALIDACAO: Record<string, [string, string]> = {
         validarAssistencia: ["Assistência", "assistencia"],
-        validarTanatoSelect: ["Tanatopraxia", "tanato"],
+        validarTanatoSelect: ["Preparação do corpo", "tanato"],
         validarOrnamentacaoSelect: ["Ornamentação", "ornamentacao"],
         validarOrnamentacaoTipoSeNecessario: ["Tipo de ornamentação", "ornamentacao_tipo"],
         validarInvolSelect: ["Invol", "invol"],
@@ -2326,6 +2326,8 @@ export default function Wizard({
                             const conteudo = ((): React.ReactNode => {
                                 if (step.id === "ornamentacao_tipo" && ornamentacaoVal !== "Sim") return null;
                                 if (step.id === "arrumacao" && tanatoVal !== "Sim") return null;
+                                // Higienização (22/12/2026): sem conservação, sem insumos da tanatopraxia.
+                                if (step.id === "arrumacao" && osCampos && ehHigienizacao(osCampos)) return null;
                                 // 16/11/2026: tanatopraxia terceirizada não usa insumos da conservação.
                                 if (step.id === "arrumacao" && osCampos?.tanato_terceirizado === "Sim") return null;
                                 // Os campos legados coroa_tipo/coroa_modelo não são mais renderizados: a configuração

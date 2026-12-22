@@ -30,6 +30,7 @@ export type RegrasConvenio = {
     kit_lanche: BooleanRegra;
     coroa_flores: CoroaRegra;
     assistencia: BooleanRegra;
+    higienizacao?: BooleanRegra;
     tanato: BooleanRegra;
     ornamentacao: BooleanRegra & { tipo?: "" | "Natural" | "Artificial" };
     realiza_velorio: BooleanRegra;
@@ -90,6 +91,7 @@ export function regrasVazias(): RegrasConvenio {
         kit_lanche: { valor: "" },
         coroa_flores: { ...regraProduto(), tipo: "" },
         assistencia: { valor: "" },
+        higienizacao: { valor: "" },
         tanato: { valor: "" },
         ornamentacao: { valor: "", tipo: "" },
         realiza_velorio: { valor: "" },
@@ -132,6 +134,7 @@ export function normalizeRegras(raw: any): RegrasConvenio {
                     : "",
         },
         assistencia: b(raw?.assistencia),
+        higienizacao: b(raw?.higienizacao),
         tanato: b(raw?.tanato),
         ornamentacao: {
             ...b(ornRaw),

@@ -32,7 +32,7 @@ type ItemComTipo = RegraItens & { tipo: TipoFlor };
 
 type RegrasTela = Omit<
     RegrasConvenio,
-    "urna" | "roupa" | "veu" | "cordao" | "invol" | "kit_lanche" | "assistencia" | "tanato" | "translado" | "ornamentacao" | "coroa_flores"
+    "urna" | "roupa" | "veu" | "cordao" | "invol" | "kit_lanche" | "assistencia" | "higienizacao" | "tanato" | "translado" | "ornamentacao" | "coroa_flores"
 > & {
     urna: RegraItens;
     roupa: RegraItens;
@@ -41,6 +41,7 @@ type RegrasTela = Omit<
     invol: RegraItens;
     kit_lanche: RegraItens;
     assistencia: RegraItens;
+    higienizacao: RegraItens;
     tanato: RegraItens;
     translado: RegraItens;
     ornamentacao: ItemComTipo;
@@ -184,6 +185,7 @@ function normalizarRegrasTela(raw: any): RegrasTela {
         coroa_flores: { ...limpo(raw?.coroa_flores), tipo: tipoFlor(raw?.coroa_flores?.tipo) },
         kit_lanche: limpo(raw?.kit_lanche),
         assistencia: limpo(raw?.assistencia),
+        higienizacao: limpo(raw?.higienizacao),
         tanato: limpo(raw?.tanato),
         translado: limpo(raw?.translado),
         ornamentacao: { ...limpo(raw?.ornamentacao), tipo: tipoFlor(raw?.ornamentacao?.tipo) },
@@ -213,7 +215,7 @@ function pacoteNovo(convenioId: number, padrao: boolean): Pacote {
 }
 
 type ChaveEstoque = "urna" | "roupa" | "veu" | "cordao" | "invol";
-type ChaveServico = "kit_lanche" | "assistencia" | "tanato" | "translado" | "ornamentacao";
+type ChaveServico = "kit_lanche" | "assistencia" | "higienizacao" | "tanato" | "translado" | "ornamentacao";
 
 const ITENS_ESTOQUE: [ChaveEstoque, string, Grupo][] = [
     ["urna", "Urna", "urna"],
@@ -226,6 +228,7 @@ const ITENS_ESTOQUE: [ChaveEstoque, string, Grupo][] = [
 const ITENS_SERVICO: [ChaveServico, string][] = [
     ["kit_lanche", "Kit Lanche"],
     ["assistencia", "Assistência (Materiais)"],
+    ["higienizacao", "Higienização"],
     ["tanato", "Tanatopraxia"],
     ["translado", "Translado"],
     ["ornamentacao", "Ornamentação"],
@@ -237,7 +240,7 @@ const ITENS_SIM_NAO = [
 ] as const;
 
 /** Regras que têm valor no contrato (Prefeitura). Tanatopraxia e Translado usam preços próprios em Dados do convênio. */
-const CHAVES_COM_VALOR = ["urna", "roupa", "veu", "cordao", "invol", "coroa_flores", "kit_lanche", "assistencia", "ornamentacao"] as const;
+const CHAVES_COM_VALOR = ["urna", "roupa", "veu", "cordao", "invol", "coroa_flores", "kit_lanche", "assistencia", "higienizacao", "ornamentacao"] as const;
 
 /** Soma do pacote = valor de cada item "Sim" (uma vez por item). */
 function somaPacote(r: RegrasTela): number {
@@ -246,7 +249,7 @@ function somaPacote(r: RegrasTela): number {
 
 const ROTULOS: Record<string, string> = {
     urna: "Urna", roupa: "Roupa", veu: "Véu", cordao: "Cordão", invol: "Invol", coroa_flores: "Coroa",
-    kit_lanche: "Kit Lanche", assistencia: "Assistência", tanato: "Tanatopraxia", translado: "Translado", ornamentacao: "Ornamentação",
+    kit_lanche: "Kit Lanche", assistencia: "Assistência", higienizacao: "Higienização", tanato: "Tanatopraxia", translado: "Translado", ornamentacao: "Ornamentação",
     realiza_velorio: "Velório", realiza_sepultamento: "Sepultamento",
 };
 

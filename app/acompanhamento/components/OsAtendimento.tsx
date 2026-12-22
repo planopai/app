@@ -136,7 +136,26 @@ async function osChamar(flag: string, params: Record<string, string | number | u
     return json;
 }
 
-type CamposLidos = { campos: OsCampos; faltando: string[]; convenioTexto: string; localCerimonia: string };
+type CamposLidos = { campos: OsCampos; faltando: string[]; convenioTexto: string; localCerimonia: string; higienizacaoId: number };
+
+/* Higienização (22/12/2026): preparação do corpo sem conservação. No registro: Preparação do corpo = Sim e o tipo Higienização.
+   O servidor grava tanato = "Não" + o produto HIGIENIZAÇÃO: o atendimento pula as etapas do tanatopraxista e a folha não conta. */
+let HIG_ID = 0;
+function guardarIdHigienizacao(v: unknown) {
+    const n = Number(v) || 0;
+    if (n > 0) HIG_ID = n;
+}
+export function idHigienizacao(): number {
+    return HIG_ID;
+}
+/** O tipo escolhido é a Higienização (não é conservação)? */
+export function ehHigienizacao(c: Pick<OsCampos, "tanato_produto_id">): boolean {
+    return HIG_ID > 0 && String(c.tanato_produto_id) === String(HIG_ID);
+}
+/** Preparação = Sim com conservação (tanatopraxia, avançada ou embalsamamento). */
+export function conservacaoSim(tanato: string, c: Pick<OsCampos, "tanato_produto_id">): boolean {
+    return String(tanato).trim().toLowerCase() === "sim" && !ehHigienizacao(c);
+}
 
 export async function carregarCamposOS(atendimentoId: number | string): Promise<CamposLidos> {
     const r = await osChamar("dados_os_atendimento", { atendimento_id: atendimentoId });
@@ -146,11 +165,13 @@ export async function carregarCamposOS(atendimentoId: number | string): Promise<
         const v = c[k];
         (campos as any)[k] = v == null ? "" : String(v).replace(".", k === "translado_km" || k === "translado_km_prefeitura" ? "," : ".");
     });
+    guardarIdHigienizacao(r.dados?.higienizacao_produto_id);
     return {
         campos,
         faltando: r.dados?.colunas_faltando || [],
         convenioTexto: String(r.dados?.convenio_texto || ""),
         localCerimonia: String(c.local_cerimonia ?? "").trim(),
+        higienizacaoId: HIG_ID,
     };
 }
 
@@ -161,7 +182,9 @@ export async function salvarLocalCerimonia(atendimentoId: number | string, local
 
 export async function listarModelosTanato(): Promise<{ produto_id: number; nome: string }[]> {
     const r = await osChamar("tanato_modelos");
-    return r.dados?.modelos || [];
+    const modelos = r.dados?.modelos || [];
+    guardarIdHigienizacao(modelos.find((m: any) => m?.higienizacao)?.produto_id);
+    return modelos;
 }
 
 /** os_prefeitura: associado com apoio da Prefeitura (09/10/2026) — a terceira OS do atendimento (Prf). */
@@ -174,7 +197,7 @@ export async function lerOSDoAtendimento(atendimentoId: number | string): Promis
 
 /** Associado: a Prefeitura paga a tanatopraxia e/ou o translado (botão Prefeitura marcado)? */
 export function apoioPrefeituraMarcado(c: OsCampos, tanato: string): boolean {
-    const tanatoSim = String(tanato).trim().toLowerCase() === "sim";
+    const tanatoSim = conservacaoSim(tanato, c);
     return (tanatoSim && c.tanato_autorizado_prefeitura === "Sim") || (c.translado === "Sim" && c.translado_autorizado_prefeitura === "Sim");
 }
 
@@ -201,9 +224,9 @@ export function validarCamposOS(convenioTexto: string, tanato: string, c: OsCamp
         return "OS: informe se a Prefeitura autorizou o pacote de atendimento (aba Atendimento).";
     }
     if (tanatoSim && !c.tanato_produto_id) {
-        return "OS: selecione o Tipo de procedimento da conservação.";
+        return "OS: selecione o Tipo de preparação do corpo.";
     }
-    if (tipo === "prefeitura" && !negado && tanatoSim && !c.tanato_autorizado_prefeitura) {
+    if (tipo === "prefeitura" && !negado && conservacaoSim(tanato, c) && !c.tanato_autorizado_prefeitura) {
         return "OS: informe se a Prefeitura autorizou a tanatopraxia.";
     }
     if (c.translado === "Sim") {
@@ -242,6 +265,7 @@ export async function salvarEsincronizarOS(
 ): Promise<{ alteracoes: string[]; resumo: OsResumo }> {
     const tipo = tipoConvenio(convenioTexto, c.convenio_tipo);
     const tanatoSim = String(tanato).trim().toLowerCase() === "sim";
+    const conservacao = tanatoSim && !ehHigienizacao(c);   // higienização: sem autorização, terceirizado e reconstituição
     const transladoSim = c.translado === "Sim";
     const negado = pacoteNegado(c);
     // Associado com apoio da Prefeitura (09/10/2026): os mesmos campos de autorização guardam o botão Particular | Prefeitura.
@@ -263,8 +287,8 @@ export async function salvarEsincronizarOS(
             convenio_os: tipo === "associado" ? c.convenio_os : "",
             contrato_numero: tipo === "associado" ? c.contrato_numero : "",
             tanato_produto_id: tanatoSim ? c.tanato_produto_id : "",
-            tanato_autorizado_prefeitura: (tipo === "prefeitura" && !negado) || assoc ? (tanatoSim ? c.tanato_autorizado_prefeitura : "") : "",
-            reconstituicao_facial: tanatoSim ? c.reconstituicao_facial : "",
+            tanato_autorizado_prefeitura: (tipo === "prefeitura" && !negado) || assoc ? (conservacao ? c.tanato_autorizado_prefeitura : "") : "",
+            reconstituicao_facial: conservacao ? c.reconstituicao_facial : "",
             translado: c.translado,
             translado_origem: transladoSim ? c.translado_origem : "",
             translado_destino: transladoSim ? c.translado_destino : "",
@@ -273,7 +297,7 @@ export async function salvarEsincronizarOS(
             translado_km_prefeitura: assoc && transladoSim && c.translado_autorizado_prefeitura === "Sim" ? c.translado_km_prefeitura : "",
             prefeitura_apoio_convenio_id: apoio ? c.prefeitura_apoio_convenio_id : "",
             // Terceirizado: sem resposta com o serviço = Sim vale "Não" (padrão); serviço = Não limpa.
-            tanato_terceirizado: tanatoSim ? (c.tanato_terceirizado || "Não") : "",
+            tanato_terceirizado: conservacao ? (c.tanato_terceirizado || "Não") : "",
             translado_terceirizado: transladoSim ? (c.translado_terceirizado || "Não") : "",
         },
         true,
@@ -491,10 +515,11 @@ function CartaoResumo({ rotulo, os, texto, valor, tom }: { rotulo: string; os: a
 /* ---------- Tipo de procedimento: 3 opções (a reconstituição facial é um adicional à parte, Sim/Não) ---------- */
 const semAcento = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-/** Fica só com Tanatopraxia, Tanatopraxia Avançada e Embalsamamento, nesta ordem (reconstituição não é uma opção do procedimento). */
+/** Higienização, Tanatopraxia, Tanatopraxia Avançada e Embalsamamento, nesta ordem (reconstituição não é uma opção do procedimento). */
 export function modelosProcedimento(modelos: { produto_id: number; nome: string }[]) {
     const peso = (nome: string) => {
         const n = semAcento(nome);
+        if (n.startsWith("higieniz")) return 0.5;
         if (n.startsWith("embalsam")) return 3;
         if (n.startsWith("tanatopraxia")) return /avanc/.test(n) ? 2 : 1;
         return 0; // reconstituição e qualquer outro: fora da lista
@@ -948,6 +973,8 @@ export function SecaoOSAtendimento({
 }) {
     const tipo = tipoConvenio(convenio, valores.convenio_tipo);
     const tanatoSim = String(tanato).trim().toLowerCase() === "sim";
+    /** Conservação (tanatopraxia, avançada ou embalsamamento): a Higienização não tem autorização, terceirizado nem reconstituição. */
+    const conservSim = tanatoSim && !ehHigienizacao(valores);
     const plano = valores.convenio_os.startsWith("ASSOCIADO_") ? valores.convenio_os.slice(10) : "";
     // Convênio do cadastro já traz o plano (código da OS): a escolha manual do plano só vale para registros antigos.
     const planoDoCadastro = !!valores.convenio_id && valores.convenio_os.startsWith("ASSOCIADO_");
@@ -1031,26 +1058,34 @@ export function SecaoOSAtendimento({
     }, [mostraResumo, osPartId, versao, recarga, calcularAjuste]);
     const opcoes = modelosProcedimento(modelos);
 
+    // Higienização (22/12/2026): com Preparação = Sim e nada escolhido, já vem marcada.
+    useEffect(() => {
+        if (disabled || !mostraProc || !tanatoSim || valores.tanato_produto_id) return;
+        const hig = opcoes.find((m) => semAcento(m.nome).startsWith("higieniz"));
+        if (hig) onChange({ tanato_produto_id: String(hig.produto_id) });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [disabled, mostraProc, tanatoSim, valores.tanato_produto_id, opcoes.length]);
+
     // Serviço terceirizado (16/11/2026): ao marcar o serviço como Sim, a pergunta já vem "Não".
     useEffect(() => {
         if (disabled) return;
         const parcial: Partial<OsCampos> = {};
-        if (mostraProc && tanatoSim && !valores.tanato_terceirizado) parcial.tanato_terceirizado = "Não";
+        if (mostraProc && conservSim && !valores.tanato_terceirizado) parcial.tanato_terceirizado = "Não";
         if (mostraTransl && valores.translado === "Sim" && !valores.translado_terceirizado) parcial.translado_terceirizado = "Não";
         if (Object.keys(parcial).length) onChange(parcial);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [disabled, mostraProc, mostraTransl, tanatoSim, valores.translado, valores.tanato_terceirizado, valores.translado_terceirizado]);
+    }, [disabled, mostraProc, mostraTransl, conservSim, valores.translado, valores.tanato_terceirizado, valores.translado_terceirizado]);
 
     /* Resumo da OS: valores do cálculo com a tela atual; sem cálculo, os valores da OS salva.
        Associado (09/10/2026): a mesma prévia diz se a tanatopraxia e o translado têm parte sem cobertura do plano (botão Particular | Prefeitura). */
     const assoc = tipo === "associado";
-    const precisaApoio = assoc && ((mostraProc && tanatoSim) || (mostraTransl && valores.translado === "Sim"));
+    const precisaApoio = assoc && ((mostraProc && conservSim) || (mostraTransl && valores.translado === "Sim"));
     const previa = usePreviaOS(mostraResumo || precisaApoio);
     const dp = previa.d;
     const apoioPossivel: { tanatopraxia?: boolean; translado?: boolean } | null = dp?.apoio_prefeitura ?? null;
     // Desde 24/11/2026 o botão aparece também quando o plano (ou o aditivo / KM ILIMITADO) cobre: a Prefeitura pode pagar mesmo assim.
     // Marcado em Prefeitura, continua visível (para poder voltar).
-    const mostraApoioTan = assoc && tanatoSim && (!!apoioPossivel?.tanatopraxia || valores.tanato_autorizado_prefeitura === "Sim");
+    const mostraApoioTan = assoc && conservSim && (!!apoioPossivel?.tanatopraxia || valores.tanato_autorizado_prefeitura === "Sim");
     const kmIlimitadoConfirmado = assoc && dp?.km_ilimitado_validado === true;
     const mostraApoioTra = assoc && valores.translado === "Sim" && (!!apoioPossivel?.translado || valores.translado_autorizado_prefeitura === "Sim");
     const linhasPrevia: LinhaPrevia[] = dp?.linhas ?? [];
@@ -1086,9 +1121,9 @@ export function SecaoOSAtendimento({
                 <div data-os-parte="procedimento" className="flex flex-col gap-3">
                     <div className={`p-4 ${CARTAO_LINHA}`}>
                         <div className="text-[15px] font-bold text-[#313C55] dark:text-white">
-                            Tipo de procedimento <span className="text-[#B42318] dark:text-[#FF9C92]">*</span>
+                            Tipo de preparação <span className="text-[#B42318] dark:text-[#FF9C92]">*</span>
                         </div>
-                        <div role="radiogroup" aria-label="Tipo de procedimento" className="mt-3 flex flex-wrap gap-2">
+                        <div role="radiogroup" aria-label="Tipo de preparação" className="mt-3 flex flex-wrap gap-2">
                             {opcoes.map((m) => {
                                 const marcado = valores.tanato_produto_id === String(m.produto_id);
                                 return (
@@ -1113,7 +1148,10 @@ export function SecaoOSAtendimento({
                             {opcoes.length === 0 && !modelosErro ? <span className="py-2 text-sm text-[#5B6478] dark:text-[#AEB9CF]">Carregando as opções…</span> : null}
                         </div>
                         {modelosErro ? <p className="mt-2 text-xs font-bold text-[#B42318] dark:text-[#FF9C92]">{modelosErro}</p> : null}
-                        {ehPref && !negado ? (
+                        {ehHigienizacao(valores) ? (
+                            <p className="mt-2 text-xs font-semibold text-[#5B6478] dark:text-[#AEB9CF]">Sem conservação: o atendimento segue sem as etapas do tanatopraxista.</p>
+                        ) : null}
+                        {ehPref && !negado && conservSim ? (
                             <Autorizacao servico="tanatopraxia" valor={valores.tanato_autorizado_prefeitura} onChange={(v) => onChange({ tanato_autorizado_prefeitura: v })} disabled={disabled} />
                         ) : null}
                         {assoc && aditivoTanatopraxiaIdentificado ? (
@@ -1123,14 +1161,16 @@ export function SecaoOSAtendimento({
                             </div>
                         ) : null}
                         {mostraApoioTan ? <PagadorApoio campo="tanato_autorizado_prefeitura" valores={valores} onChange={onChange} disabled={disabled} /> : null}
-                        <Terceirizado servico="tanatopraxia" valor={valores.tanato_terceirizado} onChange={(v) => onChange({ tanato_terceirizado: v })} disabled={disabled} />
+                        {conservSim ? <Terceirizado servico="tanatopraxia" valor={valores.tanato_terceirizado} onChange={(v) => onChange({ tanato_terceirizado: v })} disabled={disabled} /> : null}
                     </div>
 
-                    <LinhaSimNao rotulo="Reconstituição facial" valor={valores.reconstituicao_facial} onChange={(v) => onChange({ reconstituicao_facial: v })} disabled={disabled}>
-                        {valores.reconstituicao_facial === "Sim" ? (
-                            <p className="mt-1.5 px-1 text-xs font-semibold text-[#5B6478] dark:text-[#AEB9CF]">Serviço adicional: entra na OS junto com o procedimento.</p>
-                        ) : null}
-                    </LinhaSimNao>
+                    {conservSim ? (
+                        <LinhaSimNao rotulo="Reconstituição facial" valor={valores.reconstituicao_facial} onChange={(v) => onChange({ reconstituicao_facial: v })} disabled={disabled}>
+                            {valores.reconstituicao_facial === "Sim" ? (
+                                <p className="mt-1.5 px-1 text-xs font-semibold text-[#5B6478] dark:text-[#AEB9CF]">Serviço adicional: entra na OS junto com o procedimento.</p>
+                            ) : null}
+                        </LinhaSimNao>
+                    ) : null}
                 </div>
             ) : null}
 
