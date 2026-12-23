@@ -946,6 +946,18 @@ export default function MensagensPage() {
     const [pendPorFiltro, setPendPorFiltro] = useState<Partial<Record<AttendanceFilter, number>>>({});
     const [livroErro, setLivroErro] = useState("");
     const avisoTimer = useRef<number | null>(null);
+    // 23/12/2026: alvo vindo do link da notificação (/mensagens?atendimento_id=X&aba=aprovadas).
+    // É usado uma vez, na primeira carga da lista; depois o link é limpo.
+    const alvoNotificacao = useRef<{ id: number; aba: "pendentes" | "aprovadas" | null } | null>(null);
+    if (alvoNotificacao.current === null && typeof window !== "undefined") {
+        const sp = new URLSearchParams(window.location.search);
+        const id = Number(sp.get("atendimento_id") || 0);
+        const abaUrl = sp.get("aba");
+        alvoNotificacao.current = {
+            id: Number.isFinite(id) && id > 0 ? id : 0,
+            aba: abaUrl === "aprovadas" || abaUrl === "pendentes" ? abaUrl : null,
+        };
+    }
 
     const mostrarAviso = useCallback((tipo: "ok" | "erro", texto: string) => {
         if (avisoTimer.current) window.clearTimeout(avisoTimer.current);
@@ -1129,6 +1141,30 @@ export default function MensagensPage() {
                 return novo;
             });
 
+            // Veio de uma notificação: abre direto o velório e a aba dela.
+            const alvo = alvoNotificacao.current;
+            if (alvo && (alvo.id || alvo.aba)) {
+                alvoNotificacao.current = { id: 0, aba: null };
+                try {
+                    window.history.replaceState(null, "", window.location.pathname);
+                } catch {
+                    /* sem history: tudo bem */
+                }
+                if (alvo.aba) setAba(alvo.aba);
+                const daNotificacao = alvo.id ? atuais.find((a) => a.atendimento_id === alvo.id) : undefined;
+                if (daNotificacao) {
+                    setSelected(daNotificacao);
+                    setFalecido(daNotificacao.falecido || "");
+                    setNascimento(normalizeDate(daNotificacao.data_nascimento));
+                    setFalecimento(normalizeDate(daNotificacao.data_falecimento));
+                    setDetalheCel(true);
+                    return;
+                }
+                if (alvo.id) {
+                    mostrarAviso("erro", "O velório desta notificação já foi encerrado.");
+                }
+            }
+
             if (isSalaFilter(filter)) {
                 const atualDaSala = atuais[0] ?? null;
 
@@ -1171,7 +1207,7 @@ export default function MensagensPage() {
         } finally {
             setLoadingAtendimentos(false);
         }
-    }, [filter, query, selected]);
+    }, [filter, query, selected, mostrarAviso]);
 
     const loadMessages = useCallback(async (atendimento?: AtendimentoItem | null) => {
         const item = atendimento ?? selected;
