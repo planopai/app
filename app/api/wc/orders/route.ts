@@ -60,6 +60,8 @@ type WcOrderForProduction = {
     payment_method?: string;
     payment_method_title?: string;
     date_paid?: string | null;
+    /** 23/12/2026: última alteração do pedido na loja (para reenviar só o que mudou). */
+    date_modified_gmt?: string;
 };
 
 const COROAS_API = "https://api.planoassistencialintegrado.com.br/coroas.php";
@@ -291,6 +293,45 @@ async function enviarPedidoParaConfeccao(order: WcOrderForProduction, requestOri
     return { sincronizado: true, resultado: json };
 }
 
+/**
+ * 23/12/2026: quais pedidos da loja já estão no PAI (coroas.php?online_existentes=...).
+ * Antes, toda abertura da página Coroa de Flores reenviava TODOS os pedidos desde o marco
+ * (30+ POSTs de uma vez no coroas.php, cada um ainda validando a assinatura aqui).
+ * Usa o login de quem abriu a página (cookies). Se a consulta falhar, devolve null
+ * e a reconciliação segue como antes (envia todos).
+ */
+async function pedidosJaNoPai(ids: number[], cookie: string | null): Promise<Set<string> | null> {
+    if (!ids.length) return new Set();
+    try {
+        const existentes = new Set<string>();
+        for (let i = 0; i < ids.length; i += 200) {
+            const url = new URL(COROAS_API);
+            url.searchParams.set("online_existentes", ids.slice(i, i + 200).join(","));
+            url.searchParams.set("_ts", String(Date.now()));
+            const res = await fetch(url.toString(), {
+                method: "GET",
+                cache: "no-store",
+                headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+            });
+            const json = await res.json().catch(() => null);
+            if (!res.ok || !json?.sucesso || !Array.isArray(json?.existentes)) return null;
+            for (const id of json.existentes) existentes.add(String(id));
+        }
+        return existentes;
+    } catch {
+        return null;
+    }
+}
+
+/** Pedido já no PAI só é reenviado se a loja o alterou nos últimos 30 minutos. */
+const REENVIO_ALTERADO_MS = 30 * 60 * 1000;
+function alteradoRecentemente(order: WcOrderForProduction): boolean {
+    const txt = String(order.date_modified_gmt || "");
+    if (!txt) return false;
+    const t = Date.parse(/(Z|[+-]\d{2}:?\d{2})$/.test(txt) ? txt : `${txt}Z`);
+    return Number.isFinite(t) && Date.now() - t < REENVIO_ALTERADO_MS;
+}
+
 async function obterInicioIntegracaoOnlineISO(): Promise<string> {
     const url = new URL(COROAS_API);
     url.searchParams.set("integracao_online_inicio", "1");
@@ -371,16 +412,27 @@ export async function GET(req: Request) {
                 new Map([...processing, ...completed].map((order) => [Number(order.id), order])).values(),
             );
 
+            // 23/12/2026: só envia ao coroas.php o pedido que ainda não está no PAI
+            // (ou que a loja alterou há pouco). Os demais contam como já existentes.
+            const jaNoPai = await pedidosJaNoPai(
+                pedidos.map((o) => Number(o.id)).filter((id) => id > 0),
+                req.headers.get("cookie"),
+            );
+            const paraEnviar = jaNoPai
+                ? pedidos.filter((o) => !jaNoPai.has(String(o.id)) || alteradoRecentemente(o))
+                : pedidos;
+            const pulados = pedidos.length - paraEnviar.length;
+
             const resultados = await Promise.allSettled(
-                pedidos.map((order) => enviarPedidoParaConfeccao(order, url.origin)),
+                paraEnviar.map((order) => enviarPedidoParaConfeccao(order, url.origin)),
             );
 
             const erros: Array<{ order_id: number; numero: string; cliente: string; criado_em: string; message: string }> = [];
-            let sincronizados = 0;
-            let duplicadosOuExistentes = 0;
+            let sincronizados = pulados;
+            let duplicadosOuExistentes = pulados;
 
             resultados.forEach((resultado, index) => {
-                const orderId = Number(pedidos[index]?.id || 0);
+                const orderId = Number(paraEnviar[index]?.id || 0);
 
                 if (resultado.status === "fulfilled") {
                     sincronizados += 1;
@@ -390,7 +442,7 @@ export async function GET(req: Request) {
                     return;
                 }
 
-                const pedido = pedidos[index];
+                const pedido = paraEnviar[index];
                 erros.push({
                     order_id: orderId,
                     numero: String(pedido?.number || orderId),
@@ -405,6 +457,7 @@ export async function GET(req: Request) {
                 encontrados: pedidos.length,
                 sincronizados,
                 duplicados_ou_existentes: duplicadosOuExistentes,
+                enviados_ao_pai: paraEnviar.length,
                 erros,
             });
         }
