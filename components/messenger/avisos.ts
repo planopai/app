@@ -69,17 +69,34 @@ function previa(m: Mensagem): string {
     return p.length > 140 ? p.slice(0, 139) + "…" : p;
 }
 
+/*
+ * 24/12/2026: ao abrir o app chegam várias mensagens de uma vez, e cada uma chamava
+ * carregarConversas ao mesmo tempo (o log mostrou 43 a 64 pedidos de "conversas" no mesmo segundo).
+ * Agora há uma busca só por vez: quem chega enquanto ela está em andamento espera a mesma resposta,
+ * e uma busca forçada logo depois de outra (menos de 5 s) reaproveita a lista recém-carregada.
+ */
+let buscaConversas: Promise<Conversa[]> | null = null;
+let ultimaLista: Conversa[] = [];
+
 async function carregarConversas(forcar = false): Promise<Conversa[]> {
     if (!forcar && Date.now() - carregadoEm < 60000 && conversas.size) return [];
-    try {
-        const lista = await msgGet<Conversa[]>("conversas", {}, false);
-        conversas.clear();
-        lista.forEach((c) => conversas.set(c.id, { titulo: c.titulo, tipo: c.tipo, silenciada: !!c.silenciada, participo: c.participo !== false }));
-        carregadoEm = Date.now();
-        return lista;
-    } catch {
-        return [];
-    }
+    if (buscaConversas) return buscaConversas;
+    if (forcar && conversas.size && Date.now() - carregadoEm < 5000) return ultimaLista;
+    buscaConversas = (async () => {
+        try {
+            const lista = await msgGet<Conversa[]>("conversas", {}, false);
+            conversas.clear();
+            lista.forEach((c) => conversas.set(c.id, { titulo: c.titulo, tipo: c.tipo, silenciada: !!c.silenciada, participo: c.participo !== false }));
+            carregadoEm = Date.now();
+            ultimaLista = lista;
+            return lista;
+        } catch {
+            return [];
+        } finally {
+            buscaConversas = null;
+        }
+    })();
+    return buscaConversas;
 }
 
 function abrirConversa(id: number) {
